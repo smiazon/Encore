@@ -1,6 +1,6 @@
 # Encore - Music & TourRanking App
 
-A web application for ranking music albums and concerts using pairwise comparisons with Elo rating system.
+A web application for ranking music albums and tours using pairwise comparisons with Elo rating system.
 
 ## Project Structure
 
