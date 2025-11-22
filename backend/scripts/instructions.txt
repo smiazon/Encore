@@ -1,0 +1,9 @@
+To extract artists from your top 2500 data:
+
+1. Save your data to a file (e.g., top-2500-data.txt)
+2. Run: node parse-artist-data-simple.js top-2500-data.txt
+
+Or pipe it directly:
+   pbpaste | node parse-artist-data-simple.js
+
+This will create top-2500-artists.json with the extracted artists.
