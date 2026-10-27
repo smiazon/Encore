@@ -261,7 +261,7 @@ function AdminDashboard() {
   const getImageUrl = (imageUrl) => {
     if (!imageUrl) return null;
     if (imageUrl.startsWith('http')) return imageUrl;
-    return `http://localhost:3001${imageUrl}`;
+    return `${imageUrl}`;
   };
 
   return (

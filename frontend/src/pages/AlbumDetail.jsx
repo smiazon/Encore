@@ -83,7 +83,7 @@ function AlbumDetail() {
     if (imageUrl.startsWith('http')) {
       return imageUrl;
     }
-    return `http://localhost:3001${imageUrl}`;
+    return `${imageUrl}`;
   };
 
   return (
@@ -119,8 +119,9 @@ function AlbumDetail() {
               src={getImageUrl(album.cover_image_url)}
               alt={`${album.name} cover`}
               style={{
-                width: '400px',
-                height: '400px',
+                width: 'min(400px, 100%)',
+                aspectRatio: '1',
+                height: 'auto',
                 objectFit: 'cover',
                 borderRadius: 'var(--radius-xl)',
                 border: '2px solid var(--border-color)',
@@ -131,8 +132,9 @@ function AlbumDetail() {
         ) : (
           <div
             style={{
-              width: '400px',
-              height: '400px',
+              width: 'min(400px, 100%)',
+              aspectRatio: '1',
+              height: 'auto',
               background: 'var(--gradient-green)',
               borderRadius: 'var(--radius-xl)',
               display: 'flex',
@@ -147,7 +149,7 @@ function AlbumDetail() {
         )}
         <div style={{ flex: 1, minWidth: '300px' }}>
           <h1 style={{
-            fontSize: '3rem',
+            fontSize: 'clamp(2rem, 7vw, 3rem)',
             fontWeight: 'bold',
             marginBottom: '0.5rem',
             background: 'var(--gradient-green)',

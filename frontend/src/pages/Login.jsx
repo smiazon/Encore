@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { authAPI } from '../utils/api';
+import { authAPI, usersAPI } from '../utils/api';
 import { setAuthToken, setUser } from '../utils/auth';
 
 function Login() {
@@ -19,7 +19,18 @@ function Login() {
       const response = await authAPI.login(email, password);
       setAuthToken(response.data.token);
       setUser(response.data.user);
-      navigate('/home');
+      // Check if user needs onboarding
+      try {
+        const onboardingStatus = await usersAPI.getOnboardingStatus();
+        if (onboardingStatus.data && onboardingStatus.data.needsOnboarding) {
+          navigate('/onboarding');
+        } else {
+          navigate('/home');
+        }
+      } catch {
+        // If check fails, go to home
+        navigate('/home');
+      }
     } catch (err) {
       setError(err.response?.data?.error || 'Login failed');
     } finally {

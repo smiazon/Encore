@@ -98,7 +98,7 @@ function ImageUpload({ itemId, itemType, currentImageUrl, onUploadSuccess }) {
       if (currentImageUrl.startsWith('http')) {
         return currentImageUrl;
       }
-      return `http://localhost:3001${currentImageUrl}`;
+      return `${currentImageUrl}`;
     }
     return null;
   };

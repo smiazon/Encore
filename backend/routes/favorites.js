@@ -129,7 +129,7 @@ router.get('/favorites/check', authenticateToken, async (req, res) => {
 router.post('/favorites', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.userId;
-    const { item_id, item_type } = req.body;
+    const { item_id, item_type, is_seed } = req.body;
 
     if (!item_id || !item_type) {
       return res.status(400).json({ error: 'item_id and item_type are required' });
@@ -157,23 +157,81 @@ router.post('/favorites', authenticateToken, async (req, res) => {
     );
 
     if (existingCheck.rows.length > 0) {
+      // If updating to seed, try to update the is_seed flag (if column exists)
+      if (is_seed) {
+        try {
+          await pool.query(
+            'UPDATE user_favorites SET is_seed = TRUE WHERE user_id = $1 AND item_id = $2 AND item_type = $3',
+            [userId, item_id, item_type]
+          );
+        } catch (updateError) {
+          // Column might not exist yet, that's okay
+          console.log('is_seed column might not exist:', updateError.message);
+        }
+        const updated = await pool.query(
+          'SELECT id, user_id, item_id, item_type, created_at FROM user_favorites WHERE user_id = $1 AND item_id = $2 AND item_type = $3',
+          [userId, item_id, item_type]
+        );
+        return res.status(200).json(updated.rows[0]);
+      }
       return res.status(400).json({ error: 'Item is already in favorites' });
     }
 
-    const result = await pool.query(
-      `INSERT INTO user_favorites (user_id, item_id, item_type)
-       VALUES ($1, $2, $3)
-       RETURNING id, user_id, item_id, item_type, created_at`,
-      [userId, item_id, item_type]
-    );
+    // Try to insert with is_seed, fallback to without if column doesn't exist
+    let result;
+    try {
+      result = await pool.query(
+        `INSERT INTO user_favorites (user_id, item_id, item_type, is_seed)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, user_id, item_id, item_type, is_seed, created_at`,
+        [userId, item_id, item_type, is_seed || false]
+      );
+    } catch (insertError) {
+      // If is_seed column doesn't exist, try without it
+      // Check for various error messages that indicate missing column
+      const errorMsg = insertError.message || '';
+      const errorCode = insertError.code || '';
+      if (errorMsg.includes('is_seed') || 
+          errorMsg.includes('column') && errorMsg.includes('does not exist') ||
+          errorCode === '42703') { // PostgreSQL error code for undefined column
+        console.log('is_seed column does not exist, inserting without it');
+        result = await pool.query(
+          `INSERT INTO user_favorites (user_id, item_id, item_type)
+           VALUES ($1, $2, $3)
+           RETURNING id, user_id, item_id, item_type, created_at`,
+          [userId, item_id, item_type]
+        );
+      } else {
+        console.error('Insert error details:', {
+          message: insertError.message,
+          code: insertError.code,
+          detail: insertError.detail
+        });
+        throw insertError;
+      }
+    }
 
     res.status(201).json(result.rows[0]);
   } catch (error) {
     console.error('Add favorite error:', error);
+    console.error('Error details:', {
+      message: error.message,
+      code: error.code,
+      detail: error.detail,
+      constraint: error.constraint
+    });
     if (error.code === '23505') { // Unique constraint violation
       return res.status(400).json({ error: 'Item is already in favorites' });
     }
-    res.status(500).json({ error: 'Internal server error' });
+    // Return more detailed error in development
+    const errorMessage = process.env.NODE_ENV === 'development' 
+      ? error.message 
+      : 'Internal server error';
+    res.status(500).json({ 
+      error: errorMessage,
+      code: error.code,
+      detail: process.env.NODE_ENV === 'development' ? error.detail : undefined
+    });
   }
 });
 

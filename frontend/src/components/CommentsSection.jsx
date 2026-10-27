@@ -238,7 +238,7 @@ function CommentsSection({ itemId, itemType }) {
                       >
                         {comment.avatar_url ? (
                           <img
-                            src={comment.avatar_url.startsWith('http') ? comment.avatar_url : `http://localhost:3001${comment.avatar_url}`}
+                            src={comment.avatar_url.startsWith('http') ? comment.avatar_url : `${comment.avatar_url}`}
                             alt={comment.username}
                             style={{
                               width: '40px',

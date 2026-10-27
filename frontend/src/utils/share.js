@@ -13,11 +13,11 @@ export const shareComparison = (itemA, itemB, winner, itemType) => {
     ? `${winner.name} by ${winner.artist} (${winner.release_year})`
     : `${winner.name} by ${winner.artist} (${winner.year_start})`;
 
-  const text = `I compared ${itemAName} vs ${itemBName} on ENCORE and chose ${winnerName}! 🎵\n\nCheck it out: ${window.location.origin}/compare`;
+  const text = `I compared ${itemAName} vs ${itemBName} on Sessions Studio and chose ${winnerName}! 🎵\n\nCheck it out: ${window.location.origin}/compare`;
 
   if (navigator.share) {
     navigator.share({
-      title: 'My ENCORE Comparison',
+      title: 'My Sessions Studio Comparison',
       text: text,
       url: `${window.location.origin}/compare`
     }).catch(err => {
@@ -36,7 +36,7 @@ export const shareItem = (item, itemType) => {
 
   const slug = item.slug || `${item.artist.toLowerCase().replace(/\s+/g, '-')}-${item.name.toLowerCase().replace(/\s+/g, '-')}`;
   const url = `${window.location.origin}/${itemType}s/${slug}`;
-  const text = `Check out ${itemName} on ENCORE! 🎵\n\n${url}`;
+  const text = `Check out ${itemName} on Sessions Studio! 🎵\n\n${url}`;
 
   if (navigator.share) {
     navigator.share({
@@ -54,11 +54,11 @@ export const shareItem = (item, itemType) => {
 
 export const shareProfile = (username, userId) => {
   const url = `${window.location.origin}/profile/${userId}`;
-  const text = `Check out ${username}'s profile on ENCORE! 🎵\n\n${url}`;
+  const text = `Check out ${username}'s profile on Sessions Studio! 🎵\n\n${url}`;
 
   if (navigator.share) {
     navigator.share({
-      title: `${username}'s ENCORE Profile`,
+      title: `${username}'s Sessions Studio Profile`,
       text: text,
       url: url
     }).catch(err => {

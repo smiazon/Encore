@@ -16,6 +16,7 @@ const recommendationRoutes = require('./routes/recommendations');
 const socialRoutes = require('./routes/social');
 const trackRatingsRoutes = require('./routes/track-ratings');
 const tourRatingsRoutes = require('./routes/tour-ratings');
+const showRoutes = require('./routes/shows');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -41,6 +42,7 @@ app.use('/api/recommendations', recommendationRoutes);
 app.use('/api', socialRoutes);
 app.use('/api', trackRatingsRoutes);
 app.use('/api', tourRatingsRoutes);
+app.use('/api', showRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

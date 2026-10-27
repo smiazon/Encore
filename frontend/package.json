@@ -1,7 +1,7 @@
 {
-  "name": "encore-frontend",
+  "name": "sessions-studio-frontend",
   "version": "1.0.0",
-  "description": "Frontend for Encore music ranking app",
+  "description": "Frontend for the Sessions Studio music ranking app",
   "private": true,
   "dependencies": {
     "react": "^18.2.0",
@@ -19,4 +19,3 @@
     "preview": "vite preview"
   }
 }
-

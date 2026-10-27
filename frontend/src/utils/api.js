@@ -39,11 +39,14 @@ export const toursAPI = {
   getAll: (params) => api.get('/tours', { params }),
   getById: (id) => api.get(`/tours/${id}`),
   getBySlug: (slug) => api.get(`/tours/${slug}`),
+  getRankings: (params) => api.get('/tours/rankings', { params }),
 };
 
 export const voteAPI = {
   vote: (itemAId, itemBId, winnerId, itemType) =>
     api.post('/vote', { itemAId, itemBId, winnerId, itemType }),
+  getSmartPair: (itemType, artist) =>
+    api.get('/vote/smart-pair', { params: artist ? { itemType, artist } : { itemType } }),
 };
 
 export const usersAPI = {
@@ -51,6 +54,10 @@ export const usersAPI = {
   getMyStats: () => api.get('/users/me/stats'),
   getLeaderboard: (params) => api.get('/leaderboard', { params }),
   search: (params) => api.get('/users/search', { params }),
+  getOnboardingStatus: () => api.get('/users/me/onboarding-status'),
+  completeOnboarding: (requireFavorites = false) => api.post('/users/me/complete-onboarding', { requireFavorites }),
+  getRankedAlbums: (params) => api.get('/users/me/ranked-albums', { params }),
+  getTasteInsights: () => api.get('/users/me/taste-insights'),
 };
 
 export const commentsAPI = {
@@ -68,8 +75,8 @@ export const favoritesAPI = {
   getFavorites: (params) => api.get('/favorites', { params }),
   checkFavorite: (itemId, itemType) =>
     api.get('/favorites/check', { params: { item_id: itemId, item_type: itemType } }),
-  addFavorite: (itemId, itemType) =>
-    api.post('/favorites', { item_id: itemId, item_type: itemType }),
+  addFavorite: (itemId, itemType, isSeed = false) =>
+    api.post('/favorites', { item_id: itemId, item_type: itemType, is_seed: isSeed }),
   removeFavorite: (itemId, itemType) =>
     api.delete(`/favorites/${itemId}`, { params: { item_type: itemType } }),
 };
@@ -139,6 +146,18 @@ export const tourRatingsAPI = {
   saveRatings: (tourId, ratings, seatSection) => api.post('/tour-ratings', { tour_id: tourId, ratings, seat_section: seatSection }),
   getRatings: (tourId) => api.get(`/tour-ratings/${tourId}`),
   getAllRatings: () => api.get('/tour-ratings'),
+};
+
+export const showsAPI = {
+  getTourShows: (tourId) => api.get(`/tours/${tourId}/shows`),
+  syncTourShows: (tourId) => api.post(`/tours/${tourId}/shows/sync`),
+  getShow: (showId) => api.get(`/shows/${showId}`),
+  rateShow: (showId, data) => api.put(`/shows/${showId}/rating`, data),
+  removeRating: (showId) => api.delete(`/shows/${showId}/rating`),
+  uploadSeatPhoto: (showId, formData) => api.post(`/shows/${showId}/seat-photo`, formData),
+  removeSeatPhoto: (showId) => api.delete(`/shows/${showId}/seat-photo`),
+  reactToSong: (songId, reaction) => api.put(`/show-songs/${songId}/reaction`, { reaction }),
+  getUserShows: (userId = 'me') => api.get(`/users/${userId}/shows`),
 };
 
 export default api;

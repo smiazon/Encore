@@ -121,7 +121,7 @@ function LeaderboardPage() {
                 {/* Avatar */}
                 {user.avatar_url ? (
                   <img
-                    src={user.avatar_url.startsWith('http') ? user.avatar_url : `http://localhost:3001${user.avatar_url}`}
+                    src={user.avatar_url.startsWith('http') ? user.avatar_url : `${user.avatar_url}`}
                     alt={user.username}
                     style={{
                       width: '50px',
@@ -156,7 +156,7 @@ function LeaderboardPage() {
                 </div>
 
                 {/* Metrics */}
-                <div style={{ display: 'flex', gap: '2rem', alignItems: 'center' }}>
+                <div className="lb-stats" style={{ display: 'flex', gap: '2rem', alignItems: 'center' }}>
                   {metric === 'votes' && (
                     <>
                       <div style={{ textAlign: 'right' }}>

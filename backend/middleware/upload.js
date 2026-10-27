@@ -6,7 +6,8 @@ const fs = require('fs');
 const uploadDirs = {
   albums: path.join(__dirname, '../uploads/albums'),
   tours: path.join(__dirname, '../uploads/tours'),
-  avatars: path.join(__dirname, '../uploads/avatars')
+  avatars: path.join(__dirname, '../uploads/avatars'),
+  seats: path.join(__dirname, '../uploads/seats')
 };
 
 Object.values(uploadDirs).forEach(dir => {
@@ -28,9 +29,12 @@ const storage = multer.diskStorage({
       console.log('Upload middleware - URL:', url, 'Path:', req.path, 'OriginalUrl:', req.originalUrl);
     }
     
+    // Seat photos attached to a show rating (/api/shows/:id/seat-photo)
+    if (url.includes('/seat-photo')) {
+      uploadPath = uploadDirs.seats;
     // Check for admin routes first (albums/:id/image, tours/:id/image)
     // Also check for /api/admin/albums or /api/admin/tours patterns
-    if ((url.includes('/albums/') && url.includes('/image')) || 
+    } else if ((url.includes('/albums/') && url.includes('/image')) || 
         (url.includes('/admin/albums/') && url.includes('/image'))) {
       uploadPath = uploadDirs.albums;
     } else if ((url.includes('/tours/') && url.includes('/image')) || 

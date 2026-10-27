@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sessions-studio-frontend",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd frontend && npm run dev"],
+      "port": 3000
+    },
+    {
+      "name": "sessions-studio-backend",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd backend && node server.js"],
+      "port": 3001
+    }
+  ]
+}

@@ -1,0 +1,180 @@
+/* =========================================================
+   Sessions Studio - mobile & small-screen rules
+   Loaded after index.css. Pages mostly use inline styles, so
+   the few overrides that must beat them use !important.
+   ========================================================= */
+
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+img, video, canvas {
+  max-width: 100%;
+}
+
+/* ---------- Navbar ---------- */
+@media (max-width: 900px) {
+  .site-nav {
+    flex-wrap: wrap !important;
+    padding: 0.65rem 1rem !important;
+    gap: 0.5rem 0.75rem !important;
+    row-gap: 0.6rem !important;
+  }
+  .nav-left {
+    gap: 1rem !important;
+    flex: 1 1 auto !important;
+    min-width: 0;
+  }
+  .nav-brand {
+    font-size: 1.05rem !important;
+  }
+  .nav-brand svg {
+    width: 20px;
+    height: 20px;
+  }
+  .nav-links {
+    gap: 0.9rem !important;
+    flex-shrink: 1 !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    white-space: nowrap;
+  }
+  .nav-links::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-links a {
+    font-size: 0.9rem;
+  }
+  .nav-right {
+    flex: 0 0 auto !important;
+    gap: 0.6rem !important;
+  }
+  .nav-right button,
+  .nav-right a button {
+    padding: 0.45rem 1rem !important;
+    font-size: 0.8rem !important;
+  }
+  /* search bar drops to its own full-width row */
+  .nav-search {
+    position: static !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    order: 3;
+  }
+}
+
+@media (max-width: 480px) {
+  .nav-brand {
+    font-size: 0.95rem !important;
+  }
+  .nav-left {
+    gap: 0.75rem !important;
+  }
+}
+
+/* ---------- Forms: avoid iOS auto-zoom on focus ---------- */
+@media (max-width: 768px) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* ---------- Page padding & typography on phones ---------- */
+@media (max-width: 640px) {
+  .App > div > div[style*="padding: 3rem 2rem"],
+  .App > div > div[style*="padding: 4rem 2rem"] {
+    padding-left: 1rem !important;
+    padding-right: 1rem !important;
+  }
+  .mobile-stack {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .mobile-wrap {
+    flex-wrap: wrap !important;
+  }
+  .mobile-scroll-x {
+    overflow-x: auto !important;
+    flex-wrap: nowrap !important;
+    scrollbar-width: none;
+    padding-bottom: 0.25rem;
+  }
+  .mobile-scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+  .mobile-full {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+  .mobile-grid-1 {
+    grid-template-columns: 1fr !important;
+  }
+  .mobile-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .mobile-center {
+    text-align: center !important;
+    justify-content: center !important;
+  }
+}
+
+/* ---------- Navbar: keep the account area on the first row ---------- */
+@media (max-width: 900px) {
+  .nav-links {
+    min-width: 0;
+    flex: 1 1 auto !important;
+  }
+}
+
+/* ---------- Tab rows that are wider than a phone scroll sideways ---------- */
+@media (max-width: 640px) {
+  .profile-tabs,
+  .search-tabs {
+    justify-content: flex-start !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .profile-tabs::-webkit-scrollbar,
+  .search-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .profile-tabs button {
+    padding: 0.9rem 1rem !important;
+    font-size: 0.875rem !important;
+    white-space: nowrap;
+  }
+  .search-tabs button {
+    padding: 0.6rem 1rem !important;
+    font-size: 0.9375rem !important;
+    white-space: nowrap;
+  }
+}
+
+/* ---------- Navbar: let the links shrink/scroll instead of pushing the avatar down ---------- */
+@media (max-width: 900px) {
+  .nav-left {
+    flex: 1 1 0% !important;
+  }
+}
+
+/* ---------- Leaderboard rows ---------- */
+@media (max-width: 640px) {
+  .lb-stats {
+    gap: 1rem !important;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .lb-stats > div {
+    text-align: right !important;
+  }
+}

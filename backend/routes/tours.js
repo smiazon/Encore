@@ -187,6 +187,85 @@ router.get('/tours', cache(300), async (req, res) => { // Cache for 5 minutes
   }
 });
 
+// Aspect ratings live in tour_ratings with date_number 1-6 (see routes/tour-ratings.js)
+const RANKING_METRICS = {
+  overall: { label: 'Overall', description: 'Head-to-head ranking from fan comparisons.' },
+  shows: { label: 'Live shows', description: 'Average score fans gave individual shows on the tour.' },
+  setlist: { label: 'Setlist', aspect: 1, description: 'Setlist quality.' },
+  energy: { label: 'Energy', aspect: 2, description: 'Energy and performance.' },
+  sound: { label: 'Sound', aspect: 3, description: 'Sound quality.' },
+  venue: { label: 'Venue', aspect: 4, description: 'Venue and atmosphere.' },
+  crowd: { label: 'Crowd', aspect: 5, description: 'Crowd engagement.' },
+  stage: { label: 'Stage & visuals', aspect: 6, description: 'Stage design, rig, lighting and production.' }
+};
+
+// GET /api/tours/rankings?metric=overall|shows|stage|sound|setlist|energy|venue|crowd
+router.get('/tours/rankings', async (req, res) => {
+  try {
+    const metricKey = RANKING_METRICS[req.query.metric] ? req.query.metric : 'overall';
+    const metric = RANKING_METRICS[metricKey];
+    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 100);
+
+    const baseColumns = `t.id, t.name, t.artist, t.year_start, t.year_end, t.region, t.cover_image_url, t.slug, t.score,
+       (SELECT COUNT(*) FROM shows s WHERE s.tour_id = t.id)::int AS show_count`;
+    let result;
+
+    if (metricKey === 'overall') {
+      result = await pool.query(
+        `SELECT ${baseColumns},
+                ROUND(t.score)::int AS value,
+                (SELECT COUNT(*) FROM pairwise_comparisons pc
+                  WHERE pc.item_type = 'tour' AND (pc.item_a_id = t.id OR pc.item_b_id = t.id))::int AS count
+         FROM tours t
+         ORDER BY t.score DESC, t.id ASC
+         LIMIT $1`,
+        [limit]
+      );
+    } else if (metricKey === 'shows') {
+      result = await pool.query(
+        `SELECT ${baseColumns},
+                ROUND(AVG(sr.rating)::numeric, 1) AS value,
+                COUNT(sr.id)::int AS count
+         FROM tours t
+         JOIN shows s ON s.tour_id = t.id
+         JOIN show_ratings sr ON sr.show_id = s.id
+         GROUP BY t.id
+         ORDER BY value DESC, count DESC, t.score DESC
+         LIMIT $1`,
+        [limit]
+      );
+    } else {
+      result = await pool.query(
+        `SELECT ${baseColumns},
+                ROUND(AVG(tr.rating)::numeric, 1) AS value,
+                COUNT(tr.id)::int AS count
+         FROM tours t
+         JOIN tour_ratings tr ON tr.tour_id = t.id AND tr.date_number = $1
+         GROUP BY t.id
+         ORDER BY value DESC, count DESC, t.score DESC
+         LIMIT $2`,
+        [metric.aspect, limit]
+      );
+    }
+
+    res.json({
+      metric: metricKey,
+      label: metric.label,
+      description: metric.description,
+      unit: metricKey === 'overall' ? 'elo' : 'out_of_10',
+      items: result.rows.map((row, index) => ({
+        ...row,
+        rank: index + 1,
+        value: row.value !== null ? parseFloat(row.value) : null
+      })),
+      metrics: Object.entries(RANKING_METRICS).map(([key, m]) => ({ key, label: m.label, description: m.description }))
+    });
+  } catch (error) {
+    console.error('Get tour rankings error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 // GET /api/tours/:slug
 router.get('/tours/:slug', async (req, res) => {
   try {

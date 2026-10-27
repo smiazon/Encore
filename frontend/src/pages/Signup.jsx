@@ -20,7 +20,8 @@ function Signup() {
       const response = await authAPI.signup(username, email, password);
       setAuthToken(response.data.token);
       setUser(response.data.user);
-      navigate('/home');
+      // New users should go to onboarding
+      navigate('/onboarding');
     } catch (err) {
       setError(err.response?.data?.error || 'Signup failed');
     } finally {

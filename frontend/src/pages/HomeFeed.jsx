@@ -12,10 +12,17 @@ function HomeFeed() {
   const [recommendedTours, setRecommendedTours] = useState([]);
   const [hotThisWeek, setHotThisWeek] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [recommendationsLoading, setRecommendationsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('albums');
   const [searchTerm, setSearchTerm] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const recommendationsFetchedRef = useRef(false);
+  
+  // Cache data per tab to avoid refetching
+  const dataCacheRef = useRef({
+    albums: null,
+    tours: null
+  });
 
   // Get user ID only (stable reference)
   const userId = useMemo(() => {
@@ -24,10 +31,26 @@ function HomeFeed() {
   }, []);
 
   useEffect(() => {
+    // Check cache first
+    if (activeTab === 'albums' && dataCacheRef.current.albums) {
+      setHotThisWeek(dataCacheRef.current.albums);
+      setLoading(false);
+      return;
+    }
+    if (activeTab === 'tours' && dataCacheRef.current.tours) {
+      const cached = dataCacheRef.current.tours;
+      setHotTours(cached.hotTours);
+      setIconicTours(cached.iconicTours);
+      setLoading(false);
+      return;
+    }
+    
+    // Fetch if not cached
     fetchData();
   }, [activeTab]);
 
   useEffect(() => {
+    // Fetch recommendations in background (non-blocking)
     if (userId && !recommendationsFetchedRef.current) {
       recommendationsFetchedRef.current = true;
       fetchRecommendations();
@@ -55,27 +78,44 @@ function HomeFeed() {
         });
         const hotAlbums = hotAlbumsRes.data.items || hotAlbumsRes.data;
         // Duplicate albums for seamless infinite scroll
-        setHotThisWeek(Array.isArray(hotAlbums) ? [...hotAlbums, ...hotAlbums] : []);
+        const albumsData = Array.isArray(hotAlbums) ? [...hotAlbums, ...hotAlbums] : [];
+        setHotThisWeek(albumsData);
+        // Cache the data
+        dataCacheRef.current.albums = albumsData;
       } else {
-        // Hot/current tours: tours from recent years (last 5 years) with high scores
-        const recentToursRes = await toursAPI.getAll({ 
+        // Fetch all tours once, then filter client-side
+        const currentYear = new Date().getFullYear();
+        const fiveYearsAgo = currentYear - 5;
+        
+        // Fetch more tours to ensure we have enough after filtering
+        const toursRes = await toursAPI.getAll({ 
           sort: 'score', 
           order: 'desc', 
-          limit: 10,
+          limit: 50, // Fetch more to ensure we have enough after filtering
           page: 1
         });
-        const recentTours = (recentToursRes.data.items || recentToursRes.data)
-          .filter(tour => tour.year_end && tour.year_end >= currentYear - 5)
-          .sort((a, b) => parseFloat(b.score) - parseFloat(a.score))
-          .slice(0, 10);
-        setHotTours(Array.isArray(recentTours) ? recentTours : []);
         
-        // Iconic tours: older tours (more than 5 years ago) with high scores
-        const historicalTours = (recentToursRes.data.items || recentToursRes.data)
-          .filter(tour => tour.year_end && tour.year_end < currentYear - 5)
-          .sort((a, b) => parseFloat(b.score) - parseFloat(a.score))
-          .slice(0, 10);
-        setIconicTours(Array.isArray(historicalTours) ? historicalTours : []);
+        const allTours = toursRes.data.items || toursRes.data || [];
+        
+        // Filter client-side for now (backend doesn't support year_end filtering yet)
+        const recentTours = Array.isArray(allTours)
+          ? allTours
+              .filter(tour => tour.year_end && tour.year_end >= fiveYearsAgo)
+              .sort((a, b) => parseFloat(b.score) - parseFloat(a.score))
+              .slice(0, 10)
+          : [];
+        
+        const historicalTours = Array.isArray(allTours)
+          ? allTours
+              .filter(tour => tour.year_end && tour.year_end < fiveYearsAgo)
+              .sort((a, b) => parseFloat(b.score) - parseFloat(a.score))
+              .slice(0, 10)
+          : [];
+        
+        setHotTours(recentTours);
+        setIconicTours(historicalTours);
+        // Cache the data
+        dataCacheRef.current.tours = { hotTours: recentTours, iconicTours: historicalTours };
       }
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -88,6 +128,8 @@ function HomeFeed() {
   const fetchRecommendations = useCallback(async () => {
     if (!userId) return;
     try {
+      setRecommendationsLoading(true);
+      // Fetch recommendations in background - don't block UI
       const [albumsRes, toursRes] = await Promise.all([
         recommendationsAPI.getPersonalized({ itemType: 'album', limit: 10 }).catch(err => {
           console.error('Error fetching album recommendations:', err);
@@ -103,6 +145,8 @@ function HomeFeed() {
       setRecommendedTours(toursRes.data?.recommendations || []);
     } catch (error) {
       console.error('Error fetching recommendations:', error);
+    } finally {
+      setRecommendationsLoading(false);
     }
   }, [userId]);
 
@@ -114,22 +158,13 @@ function HomeFeed() {
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ 
-        padding: '4rem 2rem', 
-        textAlign: 'center',
-        color: 'var(--text-secondary)'
-      }}>
-        <div style={{ fontSize: '1.5rem' }}>Loading...</div>
-      </div>
-    );
-  }
+  // Show content progressively - don't block entire page
+  const showContent = !loading || (activeTab === 'albums' && hotThisWeek.length > 0) || (activeTab === 'tours' && (hotTours.length > 0 || iconicTours.length > 0));
 
   const getImageUrl = (imageUrl) => {
     if (!imageUrl) return null;
     if (imageUrl.startsWith('http')) return imageUrl;
-    return `http://localhost:3001${imageUrl}`;
+    return `${imageUrl}`;
   };
 
   const experienceButtons = [
@@ -149,11 +184,15 @@ function HomeFeed() {
     }
   ];
 
+  // Apple-style font stack
+  const appleFontFamily = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif';
+
   return (
     <div style={{ 
       padding: '2rem',
-      background: 'linear-gradient(to bottom, #121620 0%, #0d1117 20%, #0a0a0a 35%, #080808 45%, #030303 60%, #000000 100%)',
-      minHeight: 'calc(100vh - 80px)'
+      background: 'linear-gradient(to bottom, #0f1520 0%, #0c1118 15%, #080a12 30%, #050709 50%, #030406 70%, #000000 100%)',
+      minHeight: 'calc(100vh - 80px)',
+      fontFamily: appleFontFamily
     }}>
       {/* Hero Section */}
       <div style={{ 
@@ -162,13 +201,16 @@ function HomeFeed() {
         padding: '3rem 2rem'
       }}>
         <h1 style={{
-          fontSize: '5rem',
-          fontWeight: 'bold',
+          fontSize: 'clamp(2.25rem, 8vw, 5rem)',
+          fontWeight: 600,
           marginBottom: '1rem',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: '1rem'
+          flexWrap: 'wrap',
+          gap: '1rem',
+          fontFamily: appleFontFamily,
+          letterSpacing: '-0.02em'
         }}>
           <span className="encore-logo" style={{ display: 'flex', alignItems: 'center' }}>
             <svg 
@@ -199,26 +241,30 @@ function HomeFeed() {
                 fill="url(#encore-logo-gradient-home)"
               />
             </svg>
-            ENCORE
+            SESSIONS STUDIO
           </span>
         </h1>
         <p style={{ 
           color: 'var(--text-secondary)',
-          fontSize: '1.75rem',
+          fontSize: 'clamp(1.125rem, 3.5vw, 1.75rem)',
           fontWeight: 400,
           maxWidth: '800px',
-          margin: '1rem auto 0'
+          margin: '1rem auto 0',
+          fontFamily: appleFontFamily,
+          letterSpacing: '-0.01em',
+          lineHeight: 1.2
         }}>
           Discover and rank the greatest music albums and tours
         </p>
         <p style={{ 
           color: 'var(--text-tertiary)',
           fontSize: '1.1rem',
-          fontWeight: 300,
+          fontWeight: 400,
           maxWidth: '700px',
           margin: '1.5rem auto 0',
-          fontStyle: 'italic',
-          letterSpacing: '0.5px'
+          fontFamily: appleFontFamily,
+          letterSpacing: '-0.005em',
+          lineHeight: 1.4
         }}>
           Where legends collide and rankings decide
         </p>
@@ -251,7 +297,9 @@ function HomeFeed() {
                 borderRadius: 'var(--radius-full)',
                 color: 'var(--text-primary)',
                 outline: 'none',
-                transition: 'var(--transition)'
+                transition: 'var(--transition)',
+                fontFamily: appleFontFamily,
+                fontWeight: 400
               }}
               onFocus={() => setIsSearchFocused(true)}
               onBlur={() => setIsSearchFocused(false)}
@@ -297,6 +345,21 @@ function HomeFeed() {
         </form>
       </div>
 
+      {/* Loading indicator - only show if no content yet */}
+      {loading && !showContent && (
+        <div style={{ 
+          padding: '4rem 2rem', 
+          textAlign: 'center',
+          color: 'var(--text-secondary)'
+        }}>
+          <div style={{ 
+            fontSize: '1.5rem',
+            fontFamily: appleFontFamily,
+            fontWeight: 400
+          }}>Loading...</div>
+        </div>
+      )}
+
       {/* Hot This Week Section */}
       {hotThisWeek.length > 0 && (
         <div style={{ 
@@ -308,10 +371,12 @@ function HomeFeed() {
         }}>
           <h2 style={{
             fontSize: '1.65rem',
-            fontWeight: 'bold',
+            fontWeight: 600,
             marginBottom: '1.5rem',
             textAlign: 'center',
-            color: 'var(--text-primary)'
+            color: 'var(--text-primary)',
+            fontFamily: appleFontFamily,
+            letterSpacing: '-0.01em'
           }}>
             Hot This Week
           </h2>
@@ -387,14 +452,15 @@ function HomeFeed() {
                         </div>
                       )}
                       <div style={{ 
-                        fontWeight: 'bold', 
+                        fontWeight: 600, 
                         color: 'var(--text-primary)', 
                         marginBottom: '0.25rem',
                         fontSize: '0.9rem',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
-                        textAlign: 'center'
+                        textAlign: 'center',
+                        fontFamily: appleFontFamily
                       }}>
                         {album.name}
                       </div>
@@ -404,7 +470,9 @@ function HomeFeed() {
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
-                        textAlign: 'center'
+                        textAlign: 'center',
+                        fontFamily: appleFontFamily,
+                        fontWeight: 400
                       }}>
                         {album.artist}
                       </div>
@@ -412,6 +480,357 @@ function HomeFeed() {
                   </Link>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* How It Works Section - Only show when not logged in */}
+      {!userId && (
+        <div style={{
+          margin: '4rem auto',
+          maxWidth: '1200px',
+          padding: '0 2rem'
+        }}>
+          <h2 style={{
+            fontSize: '2.5rem',
+            fontWeight: 600,
+            marginBottom: '3rem',
+            textAlign: 'center',
+            color: 'var(--text-primary)',
+            fontFamily: appleFontFamily,
+            letterSpacing: '-0.02em'
+          }}>
+            ABC, it's easy as...
+          </h2>
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: '2rem',
+            marginBottom: '2rem'
+          }}>
+            {/* Panel 1: Sign in */}
+            <div style={{
+              background: 'rgba(255,255,255,0.03)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '16px',
+              padding: '2.5rem 2rem',
+              display: 'flex',
+              flexDirection: 'column',
+              transition: 'all 0.3s ease',
+              position: 'relative',
+              overflow: 'hidden'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+              e.currentTarget.style.transform = 'translateY(-4px)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)';
+            }}
+            >
+              <div style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                fontSize: '12rem',
+                fontWeight: 700,
+                background: 'linear-gradient(135deg, rgba(93, 213, 245, 0.15) 0%, rgba(168, 85, 213, 0.15) 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                backgroundClip: 'text',
+                fontFamily: appleFontFamily,
+                lineHeight: 1,
+                pointerEvents: 'none',
+                userSelect: 'none',
+                textShadow: '0 0 30px rgba(93, 213, 245, 0.2)',
+                filter: 'blur(0.5px)',
+                width: '100%',
+                textAlign: 'center'
+              }}>
+                1
+              </div>
+              <div style={{
+                fontSize: '1.5rem',
+                fontWeight: 600,
+                color: 'var(--text-primary)',
+                marginBottom: '1rem',
+                fontFamily: appleFontFamily,
+                letterSpacing: '-0.01em',
+                position: 'relative',
+                zIndex: 1
+              }}>
+                Sign in or create an account
+              </div>
+              <p style={{
+                color: 'var(--text-secondary)',
+                fontSize: '1rem',
+                lineHeight: '1.6',
+                fontFamily: appleFontFamily,
+                fontWeight: 400,
+                position: 'relative',
+                zIndex: 1
+              }}>
+                Create your Sessions Studio account to start voting on albums and tours. Your votes help shape the global rankings.
+              </p>
+            </div>
+
+            {/* Panel 2: Rank Albums */}
+            <div style={{
+              background: 'rgba(255,255,255,0.03)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '16px',
+              padding: '2.5rem 2rem',
+              display: 'flex',
+              flexDirection: 'column',
+              transition: 'all 0.3s ease',
+              position: 'relative',
+              overflow: 'hidden'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+              e.currentTarget.style.transform = 'translateY(-4px)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)';
+            }}
+            >
+              <div style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                fontSize: '12rem',
+                fontWeight: 700,
+                background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.15) 0%, rgba(93, 213, 245, 0.15) 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                backgroundClip: 'text',
+                fontFamily: appleFontFamily,
+                lineHeight: 1,
+                pointerEvents: 'none',
+                userSelect: 'none',
+                textShadow: '0 0 30px rgba(34, 197, 94, 0.2)',
+                filter: 'blur(0.5px)',
+                width: '100%',
+                textAlign: 'center'
+              }}>
+                2
+              </div>
+              <div style={{
+                fontSize: '1.5rem',
+                fontWeight: 600,
+                color: 'var(--text-primary)',
+                marginBottom: '1rem',
+                fontFamily: appleFontFamily,
+                letterSpacing: '-0.01em',
+                position: 'relative',
+                zIndex: 1
+              }}>
+                Compare and vote
+              </div>
+              <p style={{
+                color: 'var(--text-secondary)',
+                fontSize: '1rem',
+                lineHeight: '1.6',
+                fontFamily: appleFontFamily,
+                fontWeight: 400,
+                position: 'relative',
+                zIndex: 1
+              }}>
+                Vote on head-to-head comparisons between albums and tours. Each vote updates the rankings in real-time using our Elo rating system.
+              </p>
+            </div>
+
+            {/* Panel 3: See Worldwide Rankings */}
+            <div style={{
+              background: 'rgba(255,255,255,0.03)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '16px',
+              padding: '2.5rem 2rem',
+              display: 'flex',
+              flexDirection: 'column',
+              transition: 'all 0.3s ease',
+              position: 'relative',
+              overflow: 'hidden'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+              e.currentTarget.style.transform = 'translateY(-4px)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'rgba(255,255,255,0.03)';
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)';
+            }}
+            >
+              <div style={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                fontSize: '12rem',
+                fontWeight: 700,
+                background: 'linear-gradient(135deg, rgba(168, 85, 213, 0.15) 0%, rgba(236, 72, 153, 0.15) 100%)',
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                backgroundClip: 'text',
+                fontFamily: appleFontFamily,
+                lineHeight: 1,
+                pointerEvents: 'none',
+                userSelect: 'none',
+                textShadow: '0 0 30px rgba(168, 85, 213, 0.2)',
+                filter: 'blur(0.5px)',
+                width: '100%',
+                textAlign: 'center'
+              }}>
+                3
+              </div>
+              <div style={{
+                fontSize: '1.5rem',
+                fontWeight: 600,
+                color: 'var(--text-primary)',
+                marginBottom: '1rem',
+                fontFamily: appleFontFamily,
+                letterSpacing: '-0.01em',
+                position: 'relative',
+                zIndex: 1
+              }}>
+                Watch rankings evolve
+              </div>
+              <p style={{
+                color: 'var(--text-secondary)',
+                fontSize: '1rem',
+                lineHeight: '1.6',
+                fontFamily: appleFontFamily,
+                fontWeight: 400,
+                position: 'relative',
+                zIndex: 1
+              }}>
+                See how your votes contribute to global rankings. Discover personalized recommendations and see where your favorites rank among the community.
+              </p>
+            </div>
+          </div>
+
+          {/* Additional Features Section */}
+          <div style={{
+            marginTop: '4rem',
+            padding: '2rem 0',
+            borderTop: '1px solid rgba(255,255,255,0.1)'
+          }}>
+            <h2 style={{
+              fontSize: '2rem',
+              fontWeight: 600,
+              marginBottom: '2.5rem',
+              textAlign: 'center',
+              color: 'var(--text-primary)',
+              fontFamily: appleFontFamily,
+              letterSpacing: '-0.02em'
+            }}>
+              Everything music lovers need.
+            </h2>
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '2rem',
+              maxWidth: '900px',
+              margin: '0 auto'
+            }}>
+              <div>
+                <h3 style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '0.5rem',
+                  fontFamily: appleFontFamily,
+                  letterSpacing: '-0.01em'
+                }}>
+                  Interactive Graphs
+                </h3>
+                <p style={{
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.95rem',
+                  lineHeight: '1.6',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
+                }}>
+                  Drag, hover, and compare tracks on your interactive ranking interface. Explore detailed analytics with spider charts and visual comparisons.
+                </p>
+              </div>
+
+              <div>
+                <h3 style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '0.5rem',
+                  fontFamily: appleFontFamily,
+                  letterSpacing: '-0.01em'
+                }}>
+                  Global Average
+                </h3>
+                <p style={{
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.95rem',
+                  lineHeight: '1.6',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
+                }}>
+                  See the world's collective average for any album and its tracks on Sessions Studio. Compare your rankings with the global community.
+                </p>
+              </div>
+
+              <div>
+                <h3 style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '0.5rem',
+                  fontFamily: appleFontFamily,
+                  letterSpacing: '-0.01em'
+                }}>
+                  Mobile-Friendly
+                </h3>
+                <p style={{
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.95rem',
+                  lineHeight: '1.6',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
+                }}>
+                  Use it on the go! Our responsive design looks great on any device. Vote on albums and tours from anywhere, anytime.
+                </p>
+              </div>
+
+              <div>
+                <h3 style={{
+                  fontSize: '1.1rem',
+                  fontWeight: 600,
+                  color: 'var(--text-primary)',
+                  marginBottom: '0.5rem',
+                  fontFamily: appleFontFamily,
+                  letterSpacing: '-0.01em'
+                }}>
+                  Shareable
+                </h3>
+                <p style={{
+                  color: 'var(--text-secondary)',
+                  fontSize: '0.95rem',
+                  lineHeight: '1.6',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
+                }}>
+                  Share your ratings on social media, or send a personal link showing your charts and lists. Show the world your music taste.
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -424,8 +843,9 @@ function HomeFeed() {
           justifyContent: 'center',
           alignItems: 'stretch',
           gap: '1.5rem',
-          flexWrap: 'nowrap',
-          maxWidth: '800px'
+          flexWrap: 'wrap',
+          maxWidth: '800px',
+          padding: '0 1rem'
         }}>
           {experienceButtons.map((button) => {
             const isActive = activeTab === button.id;
@@ -436,7 +856,7 @@ function HomeFeed() {
                 style={{
                   borderRadius: '16px',
                   flex: '1',
-                  minWidth: '300px',
+                  minWidth: 'min(300px, 100%)',
                   maxWidth: '380px',
                   padding: '1.75rem 2.5rem',
                   background: isActive ? button.accent : 'rgba(255,255,255,0.03)',
@@ -451,7 +871,8 @@ function HomeFeed() {
                   textAlign: 'left',
                   gap: '0.5rem',
                   position: 'relative',
-                  overflow: 'hidden'
+                  overflow: 'hidden',
+                  fontFamily: appleFontFamily
                 }}
                 onMouseEnter={(e) => {
                   if (!isActive) {
@@ -468,10 +889,11 @@ function HomeFeed() {
               >
                 <div style={{ 
                   fontSize: '1.5rem', 
-                  fontWeight: 700, 
-                  letterSpacing: '0.05em',
+                  fontWeight: 600, 
+                  letterSpacing: '-0.01em',
                   marginBottom: '0.25rem',
-                  color: '#ffffff'
+                  color: '#ffffff',
+                  fontFamily: appleFontFamily
                 }}>
                   {button.title}
                 </div>
@@ -479,7 +901,8 @@ function HomeFeed() {
                   color: isActive ? 'rgba(255,255,255,0.9)' : 'var(--text-secondary)', 
                   fontSize: '0.95rem', 
                   fontWeight: 400,
-                  lineHeight: 1.5
+                  lineHeight: 1.5,
+                  fontFamily: appleFontFamily
                 }}>
                   {button.subtitle}
                 </div>
@@ -497,26 +920,38 @@ function HomeFeed() {
           border: '1px solid rgba(255,255,255,0.05)'
         }}>
           {/* Personalized Recommendations */}
-          {recommendedAlbums.length > 0 && (
+          {(recommendedAlbums.length > 0 || recommendationsLoading) && (
             <div style={{ marginBottom: '3rem' }}>
               <div style={{ marginBottom: '1.5rem' }}>
                 <h2 style={{
                   fontSize: '1.75rem',
                   marginBottom: '0.5rem',
                   color: 'var(--text-primary)',
-                  fontWeight: '600',
-                  letterSpacing: '-0.02em'
+                  fontWeight: 600,
+                  letterSpacing: '-0.01em',
+                  fontFamily: appleFontFamily
                 }}>
-                  Recommended for You
+                  Albums You Might Love
                 </h2>
                 <p style={{ 
                   color: 'var(--text-tertiary)', 
                   fontSize: '0.875rem',
-                  fontWeight: 400
+                  fontWeight: 400,
+                  fontFamily: appleFontFamily
                 }}>
-                  Based on your voting history
+                  {recommendationsLoading ? 'Loading recommendations...' : 'Based on your voting history'}
                 </p>
               </div>
+              {recommendationsLoading && recommendedAlbums.length === 0 ? (
+                <div style={{ 
+                  padding: '2rem', 
+                  textAlign: 'center',
+                  color: 'var(--text-secondary)',
+                  fontFamily: appleFontFamily
+                }}>
+                  Loading recommendations...
+                </div>
+              ) : (
               <div style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
@@ -583,7 +1018,7 @@ function HomeFeed() {
                           </div>
                         )}
                         <div style={{ 
-                          fontWeight: 'bold', 
+                          fontWeight: 600, 
                           color: 'var(--text-primary)', 
                           marginBottom: '0.2rem',
                           height: '1.4rem',
@@ -591,7 +1026,8 @@ function HomeFeed() {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           lineHeight: '1.4rem',
-                          fontSize: '0.9rem'
+                          fontSize: '0.9rem',
+                          fontFamily: appleFontFamily
                         }}>
                           {album.name}
                         </div>
@@ -603,7 +1039,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {album.artist}
                         </div>
@@ -613,7 +1051,9 @@ function HomeFeed() {
                           marginBottom: '0.35rem',
                           height: '1.15rem',
                           lineHeight: '1.15rem',
-                          flexShrink: 0
+                          flexShrink: 0,
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {album.release_year || '\u00A0'}
                         </div>
@@ -627,8 +1067,9 @@ function HomeFeed() {
                         }}>
                           <span style={{
                             fontSize: '0.75rem',
-                            fontWeight: '500',
-                            color: 'var(--accent-green)'
+                            fontWeight: 500,
+                            color: 'var(--accent-green)',
+                            fontFamily: appleFontFamily
                           }}>
                             {parseFloat(album.score).toFixed(0)}
                           </span>
@@ -638,6 +1079,7 @@ function HomeFeed() {
                   );
                 })}
               </div>
+              )}
             </div>
           )}
         </div>
@@ -658,15 +1100,17 @@ function HomeFeed() {
                   fontSize: '1.75rem',
                   marginBottom: '0.5rem',
                   color: 'var(--text-primary)',
-                  fontWeight: '600',
-                  letterSpacing: '-0.02em'
+                  fontWeight: 600,
+                  letterSpacing: '-0.01em',
+                  fontFamily: appleFontFamily
                 }}>
-                  Recommended for You
+                  Albums You Might Love
                 </h2>
                 <p style={{ 
                   color: 'var(--text-tertiary)', 
                   fontSize: '0.875rem',
-                  fontWeight: 400
+                  fontWeight: 400,
+                  fontFamily: appleFontFamily
                 }}>
                   Based on your voting history
                 </p>
@@ -737,7 +1181,7 @@ function HomeFeed() {
                           </div>
                         )}
                         <div style={{ 
-                          fontWeight: 'bold', 
+                          fontWeight: 600, 
                           color: 'var(--text-primary)', 
                           marginBottom: '0.2rem',
                           height: '1.4rem',
@@ -745,7 +1189,8 @@ function HomeFeed() {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           lineHeight: '1.4rem',
-                          fontSize: '0.9rem'
+                          fontSize: '0.9rem',
+                          fontFamily: appleFontFamily
                         }}>
                           {tour.name}
                         </div>
@@ -757,7 +1202,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {tour.artist}
                         </div>
@@ -769,7 +1216,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {yearRange} • {tour.region || 'Global'}
                         </div>
@@ -783,8 +1232,9 @@ function HomeFeed() {
                         }}>
                           <span style={{
                             fontSize: '0.75rem',
-                            fontWeight: '500',
-                            color: 'var(--accent-green)'
+                            fontWeight: 500,
+                            color: 'var(--accent-green)',
+                            fontFamily: appleFontFamily
                           }}>
                             {parseFloat(tour.score).toFixed(0)}
                           </span>
@@ -804,14 +1254,19 @@ function HomeFeed() {
               background: 'var(--gradient-purple)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text'
+              backgroundClip: 'text',
+              fontFamily: appleFontFamily,
+              fontWeight: 600,
+              letterSpacing: '-0.01em'
             }}>
               Hot/Current Tours
             </h2>
             <p style={{ 
               color: 'var(--text-secondary)', 
               marginBottom: '1rem',
-              fontSize: '0.875rem'
+              fontSize: '0.875rem',
+              fontFamily: appleFontFamily,
+              fontWeight: 400
             }}>
               High-scoring tours from recent years
             </p>
@@ -882,7 +1337,7 @@ function HomeFeed() {
                           </div>
                         )}
                         <div style={{ 
-                          fontWeight: 'bold', 
+                          fontWeight: 600, 
                           color: 'var(--text-primary)', 
                           marginBottom: '0.2rem',
                           height: '1.4rem',
@@ -890,7 +1345,8 @@ function HomeFeed() {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           lineHeight: '1.4rem',
-                          fontSize: '0.9rem'
+                          fontSize: '0.9rem',
+                          fontFamily: appleFontFamily
                         }}>
                           {tour.name}
                         </div>
@@ -902,7 +1358,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {tour.artist}
                         </div>
@@ -914,7 +1372,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {yearRange} • {tour.region || 'Global'}
                         </div>
@@ -928,8 +1388,9 @@ function HomeFeed() {
                         }}>
                           <span style={{
                             fontSize: '0.75rem',
-                            fontWeight: '500',
-                            color: 'var(--accent-green)'
+                            fontWeight: 500,
+                            color: 'var(--accent-green)',
+                            fontFamily: appleFontFamily
                           }}>
                             {parseFloat(tour.score).toFixed(0)}
                           </span>
@@ -943,7 +1404,9 @@ function HomeFeed() {
                   padding: '2rem', 
                   textAlign: 'center',
                   color: 'var(--text-secondary)',
-                  gridColumn: '1 / -1'
+                  gridColumn: '1 / -1',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
                 }}>
                   No current tours available
                 </div>
@@ -958,14 +1421,19 @@ function HomeFeed() {
               background: 'var(--gradient-blue)',
               WebkitBackgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text'
+              backgroundClip: 'text',
+              fontFamily: appleFontFamily,
+              fontWeight: 600,
+              letterSpacing: '-0.01em'
             }}>
               Iconic Tours from the Past
             </h2>
             <p style={{ 
               color: 'var(--text-secondary)', 
               marginBottom: '1rem',
-              fontSize: '0.875rem'
+              fontSize: '0.875rem',
+              fontFamily: appleFontFamily,
+              fontWeight: 400
             }}>
               Legendary historical tours with high rankings
             </p>
@@ -1036,7 +1504,7 @@ function HomeFeed() {
                           </div>
                         )}
                         <div style={{ 
-                          fontWeight: 'bold', 
+                          fontWeight: 600, 
                           color: 'var(--text-primary)', 
                           marginBottom: '0.2rem',
                           height: '1.4rem',
@@ -1044,7 +1512,8 @@ function HomeFeed() {
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                           lineHeight: '1.4rem',
-                          fontSize: '0.9rem'
+                          fontSize: '0.9rem',
+                          fontFamily: appleFontFamily
                         }}>
                           {tour.name}
                         </div>
@@ -1056,7 +1525,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {tour.artist}
                         </div>
@@ -1068,7 +1539,9 @@ function HomeFeed() {
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
-                          lineHeight: '1.15rem'
+                          lineHeight: '1.15rem',
+                          fontFamily: appleFontFamily,
+                          fontWeight: 400
                         }}>
                           {yearRange} • {tour.region || 'Global'}
                         </div>
@@ -1082,8 +1555,9 @@ function HomeFeed() {
                         }}>
                           <span style={{
                             fontSize: '0.75rem',
-                            fontWeight: '500',
-                            color: 'var(--accent-green)'
+                            fontWeight: 500,
+                            color: 'var(--accent-green)',
+                            fontFamily: appleFontFamily
                           }}>
                             {parseFloat(tour.score).toFixed(0)}
                           </span>
@@ -1097,7 +1571,9 @@ function HomeFeed() {
                   padding: '2rem', 
                   textAlign: 'center',
                   color: 'var(--text-secondary)',
-                  gridColumn: '1 / -1'
+                  gridColumn: '1 / -1',
+                  fontFamily: appleFontFamily,
+                  fontWeight: 400
                 }}>
                   No iconic tours available
                 </div>
@@ -1106,6 +1582,112 @@ function HomeFeed() {
           </div>
         </div>
       )}
+
+      {/* Footer */}
+      <footer style={{
+        marginTop: '6rem',
+        padding: '3rem 2rem 2rem',
+        borderTop: '1px solid rgba(255,255,255,0.1)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center'
+      }}>
+        <div style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          gap: '1.5rem',
+          marginBottom: '1.5rem',
+          flexWrap: 'wrap'
+        }}>
+          <Link
+            to="/privacy"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              fontSize: '0.9rem',
+              fontFamily: appleFontFamily,
+              fontWeight: 400,
+              cursor: 'pointer',
+              padding: '0.5rem 1rem',
+              transition: 'var(--transition)',
+              lineHeight: 1.5,
+              textDecoration: 'none',
+              display: 'inline-block'
+            }}
+            onMouseEnter={(e) => {
+              e.target.style.color = 'var(--text-primary)';
+            }}
+            onMouseLeave={(e) => {
+              e.target.style.color = 'var(--text-secondary)';
+            }}
+          >
+            Privacy Policy
+          </Link>
+          <Link
+            to="/terms"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              fontSize: '0.9rem',
+              fontFamily: appleFontFamily,
+              fontWeight: 400,
+              cursor: 'pointer',
+              padding: '0.5rem 1rem',
+              transition: 'var(--transition)',
+              lineHeight: 1.5,
+              textDecoration: 'none',
+              display: 'inline-block'
+            }}
+            onMouseEnter={(e) => {
+              e.target.style.color = 'var(--text-primary)';
+            }}
+            onMouseLeave={(e) => {
+              e.target.style.color = 'var(--text-secondary)';
+            }}
+          >
+            Terms of Service
+          </Link>
+          <Link
+            to="/faq"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-secondary)',
+              fontSize: '0.9rem',
+              fontFamily: appleFontFamily,
+              fontWeight: 400,
+              cursor: 'pointer',
+              padding: '0.5rem 1rem',
+              transition: 'var(--transition)',
+              lineHeight: 1.5,
+              textDecoration: 'none',
+              display: 'inline-block'
+            }}
+            onMouseEnter={(e) => {
+              e.target.style.color = 'var(--text-primary)';
+            }}
+            onMouseLeave={(e) => {
+              e.target.style.color = 'var(--text-secondary)';
+            }}
+          >
+            FAQ
+          </Link>
+        </div>
+        <div style={{
+          color: 'var(--text-tertiary)',
+          fontSize: '0.875rem',
+          fontFamily: appleFontFamily,
+          fontWeight: 400,
+          lineHeight: 1.5
+        }}>
+          © 2026 Sessions Studio
+        </div>
+      </footer>
     </div>
   );
 }

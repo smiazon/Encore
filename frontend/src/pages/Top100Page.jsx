@@ -35,7 +35,7 @@ function Top100Page() {
     if (imageUrl.startsWith('http')) {
       return imageUrl;
     }
-    return `http://localhost:3001${imageUrl}`;
+    return `${imageUrl}`;
   };
 
   const formatScore = (score) => {
@@ -71,7 +71,7 @@ function Top100Page() {
             marginBottom: '1rem'
           }}>
             <span className="encore-logo" style={{ display: 'inline-block' }}>
-              ENCORE'S
+              SESSIONS STUDIO'S
             </span>{' '}
             <span style={{ color: 'var(--text-primary)' }}>
               Top 100 {itemType === 'album' ? 'Albums' : 'Tours'}

@@ -456,5 +456,280 @@ router.get('/users/search', async (req, res) => {
   }
 });
 
+// GET /api/users/me/ranked-albums - Get user's ranked albums from votes
+router.get('/users/me/ranked-albums', authenticateToken, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const { limit = 100, offset = 0, sort = 'score' } = req.query;
+
+    // Get all unique albums user has voted on as winners, with their current scores
+    // We'll use a user-specific scoring system based on how many times they voted for each album
+    const query = `
+      WITH user_album_votes AS (
+        SELECT 
+          pc.winner_id as album_id,
+          COUNT(*) as vote_count,
+          MAX(pc.timestamp) as last_voted,
+          MIN(pc.timestamp) as first_voted
+        FROM pairwise_comparisons pc
+        WHERE pc.user_id = $1 
+          AND pc.item_type = 'album'
+          AND pc.winner_id IS NOT NULL
+        GROUP BY pc.winner_id
+      ),
+      album_details AS (
+        SELECT 
+          uav.album_id,
+          uav.vote_count,
+          uav.last_voted,
+          uav.first_voted,
+          a.name,
+          a.artist,
+          a.release_year,
+          a.cover_image_url,
+          a.slug,
+          a.score as global_score,
+          -- Calculate user's personal score: base score + vote count bonus
+          (a.score + (uav.vote_count * 10)) as personal_score
+        FROM user_album_votes uav
+        JOIN albums a ON uav.album_id = a.id
+      )
+      SELECT 
+        album_id as id,
+        name,
+        artist,
+        release_year,
+        cover_image_url,
+        slug,
+        global_score,
+        personal_score,
+        vote_count,
+        last_voted,
+        first_voted
+      FROM album_details
+      ORDER BY 
+        CASE 
+          WHEN $4 = 'score' THEN personal_score 
+          WHEN $4 = 'recent' THEN EXTRACT(EPOCH FROM last_voted)
+          WHEN $4 = 'votes' THEN vote_count
+          ELSE personal_score
+        END DESC
+      LIMIT $2 OFFSET $3
+    `;
+
+    const result = await pool.query(query, [userId, parseInt(limit), parseInt(offset), sort]);
+
+    // Get total count
+    const countResult = await pool.query(
+      `SELECT COUNT(DISTINCT winner_id) as total
+       FROM pairwise_comparisons
+       WHERE user_id = $1 AND item_type = 'album'`,
+      [userId]
+    );
+    const total = parseInt(countResult.rows[0].total);
+
+    res.json({
+      albums: result.rows,
+      total,
+      limit: parseInt(limit),
+      offset: parseInt(offset)
+    });
+  } catch (error) {
+    console.error('Get ranked albums error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/users/me/taste-insights - Get user's taste insights
+router.get('/users/me/taste-insights', authenticateToken, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    // Get top artists from votes (only albums)
+    const topArtistsQuery = `
+      SELECT 
+        CASE 
+          WHEN pc.winner_id = pc.item_a_id THEN a1.artist 
+          ELSE a2.artist 
+        END as artist,
+        COUNT(*) as vote_count
+      FROM pairwise_comparisons pc
+      LEFT JOIN albums a1 ON pc.item_a_id = a1.id
+      LEFT JOIN albums a2 ON pc.item_b_id = a2.id
+      WHERE pc.user_id = $1 
+        AND pc.item_type = 'album'
+        AND (
+          (pc.winner_id = pc.item_a_id AND a1.artist IS NOT NULL) OR
+          (pc.winner_id = pc.item_b_id AND a2.artist IS NOT NULL)
+        )
+      GROUP BY 
+        CASE 
+          WHEN pc.winner_id = pc.item_a_id THEN a1.artist 
+          ELSE a2.artist 
+        END
+      HAVING 
+        CASE 
+          WHEN pc.winner_id = pc.item_a_id THEN a1.artist 
+          ELSE a2.artist 
+        END IS NOT NULL
+      ORDER BY vote_count DESC
+      LIMIT 10
+    `;
+
+    const topArtistsResult = await pool.query(topArtistsQuery, [userId]);
+    const topArtists = topArtistsResult.rows.map(row => ({
+      artist: row.artist,
+      voteCount: parseInt(row.vote_count)
+    }));
+
+    // Get total albums voted on
+    const totalAlbumsResult = await pool.query(
+      `SELECT COUNT(DISTINCT winner_id) as total
+       FROM pairwise_comparisons
+       WHERE user_id = $1 AND item_type = 'album'`,
+      [userId]
+    );
+    const totalAlbums = parseInt(totalAlbumsResult.rows[0].total);
+
+    // Calculate profile completion percentage (100 albums = 100%)
+    const profileCompletion = Math.min(100, Math.round((totalAlbums / 100) * 100));
+
+    res.json({
+      topArtists,
+      totalAlbums,
+      profileCompletion,
+      milestones: {
+        next: totalAlbums < 25 ? 25 : totalAlbums < 50 ? 50 : totalAlbums < 100 ? 100 : null,
+        reached: [
+          totalAlbums >= 25 && 25,
+          totalAlbums >= 50 && 50,
+          totalAlbums >= 100 && 100
+        ].filter(Boolean)
+      }
+    });
+  } catch (error) {
+    console.error('Get taste insights error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// GET /api/users/me/onboarding-status - Check onboarding status
+router.get('/users/me/onboarding-status', authenticateToken, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    // Check if user has completed onboarding (handle case where column might not exist)
+    let onboardingCompleted = false;
+    try {
+      const userResult = await pool.query(
+        'SELECT onboarding_completed FROM users WHERE id = $1',
+        [userId]
+      );
+
+      if (userResult.rows.length === 0) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      onboardingCompleted = userResult.rows[0].onboarding_completed || false;
+    } catch (userError) {
+      // If onboarding_completed column doesn't exist, assume not completed
+      if (userError.message && userError.message.includes('onboarding_completed')) {
+        onboardingCompleted = false;
+      } else {
+        throw userError;
+      }
+    }
+
+    // Count seed favorites (handle case where is_seed column might not exist)
+    let seedFavoritesCount = 0;
+    try {
+      const seedFavoritesResult = await pool.query(
+        'SELECT COUNT(*) as count FROM user_favorites WHERE user_id = $1 AND is_seed = TRUE AND item_type = $2',
+        [userId, 'album']
+      );
+      seedFavoritesCount = parseInt(seedFavoritesResult.rows[0].count);
+    } catch (countError) {
+      // If is_seed column doesn't exist, count all favorites as seed
+      if (countError.message && countError.message.includes('is_seed')) {
+        const allFavoritesResult = await pool.query(
+          'SELECT COUNT(*) as count FROM user_favorites WHERE user_id = $1 AND item_type = $2',
+          [userId, 'album']
+        );
+        seedFavoritesCount = parseInt(allFavoritesResult.rows[0].count);
+      } else {
+        // If error is something else, just set to 0
+        seedFavoritesCount = 0;
+      }
+    }
+
+    res.json({
+      onboardingCompleted,
+      seedFavoritesCount,
+      needsOnboarding: !onboardingCompleted && seedFavoritesCount < 5
+    });
+  } catch (error) {
+    console.error('Get onboarding status error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// POST /api/users/me/complete-onboarding - Mark onboarding as complete
+router.post('/users/me/complete-onboarding', authenticateToken, async (req, res) => {
+  try {
+    const userId = req.user.userId;
+
+    // Count seed favorites (handle case where is_seed column might not exist)
+    let seedFavoritesCount = 0;
+    try {
+      const seedFavoritesResult = await pool.query(
+        'SELECT COUNT(*) as count FROM user_favorites WHERE user_id = $1 AND is_seed = TRUE AND item_type = $2',
+        [userId, 'album']
+      );
+      seedFavoritesCount = parseInt(seedFavoritesResult.rows[0].count);
+    } catch (countError) {
+      // If is_seed column doesn't exist, count all favorites as seed
+      if (countError.message && countError.message.includes('is_seed')) {
+        const allFavoritesResult = await pool.query(
+          'SELECT COUNT(*) as count FROM user_favorites WHERE user_id = $1 AND item_type = $2',
+          [userId, 'album']
+        );
+        seedFavoritesCount = parseInt(allFavoritesResult.rows[0].count);
+      } else {
+        throw countError;
+      }
+    }
+
+    // Allow completion with 0 favorites (skip option) or 5+ favorites
+    // Only require 5 if they're trying to complete with favorites
+    const { requireFavorites } = req.body || {};
+    if (requireFavorites === true && seedFavoritesCount < 5) {
+      return res.status(400).json({ 
+        error: 'Please select at least 5 favorite albums to complete onboarding',
+        seedFavoritesCount 
+      });
+    }
+
+    // Mark onboarding as complete (handle case where column might not exist)
+    try {
+      await pool.query(
+        'UPDATE users SET onboarding_completed = TRUE WHERE id = $1',
+        [userId]
+      );
+    } catch (updateError) {
+      // If onboarding_completed column doesn't exist, that's okay - user can still proceed
+      console.log('onboarding_completed column might not exist:', updateError.message);
+    }
+
+    res.json({ 
+      message: 'Onboarding completed successfully',
+      onboardingCompleted: true,
+      seedFavoritesCount
+    });
+  } catch (error) {
+    console.error('Complete onboarding error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 module.exports = router;
 

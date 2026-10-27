@@ -1,14 +1,19 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { albumsAPI, toursAPI, voteAPI } from '../utils/api';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { albumsAPI, toursAPI, voteAPI, usersAPI } from '../utils/api';
 import { getUser } from '../utils/auth';
 
 function PairwiseComparison() {
-  const [itemType, setItemType] = useState('album');
+  const [searchParams] = useSearchParams();
+  const artistScope = (searchParams.get('artist') || '').trim();
+  const [itemType, setItemType] = useState(searchParams.get('type') === 'tour' ? 'tour' : 'album');
   const [itemA, setItemA] = useState(null);
   const [itemB, setItemB] = useState(null);
   const [loading, setLoading] = useState(false);
   const [voting, setVoting] = useState(false);
+  const [voteCount, setVoteCount] = useState(0);
+  const [tasteInsights, setTasteInsights] = useState(null);
+  const [showMilestone, setShowMilestone] = useState(null);
   const navigate = useNavigate();
   const user = getUser();
 
@@ -18,19 +23,53 @@ function PairwiseComparison() {
       return;
     }
     fetchRandomPair();
-  }, [itemType]);
+    fetchTasteInsights();
+  }, [itemType, artistScope]);
+
+  const fetchTasteInsights = async () => {
+    try {
+      const response = await usersAPI.getTasteInsights();
+      setTasteInsights(response.data);
+      setVoteCount(response.data.totalAlbums || 0);
+      return response;
+    } catch (error) {
+      console.error('Error fetching taste insights:', error);
+      return null;
+    }
+  };
 
   const fetchRandomPair = async () => {
     try {
       setLoading(true);
+      
+      // Try to get smart pair first (based on user favorites)
+      try {
+        const smartResponse = await voteAPI.getSmartPair(itemType, artistScope || undefined);
+        if (smartResponse.data && smartResponse.data.itemA && smartResponse.data.itemB) {
+          setItemA(smartResponse.data.itemA);
+          setItemB(smartResponse.data.itemB);
+          return;
+        }
+      } catch (smartError) {
+        console.log('Smart pair not available, falling back to random:', smartError);
+      }
+
+      // Fallback to random selection (kept to one artist when ranking their catalog)
       const api = itemType === 'album' ? albumsAPI : toursAPI;
-      const response = await api.getAll({ limit: 100 });
+      const response = await api.getAll(
+        artistScope
+          ? (itemType === 'album' ? { search: artistScope, limit: 100 } : { artist: artistScope, limit: 100 })
+          : { limit: 100 }
+      );
       
       // Handle new response format with cursor pagination
-      const items = response.data.items || response.data;
+      let items = response.data.items || response.data;
+      if (artistScope && Array.isArray(items)) {
+        items = items.filter((item) => (item.artist || '').toLowerCase() === artistScope.toLowerCase());
+      }
 
       if (!Array.isArray(items) || items.length < 2) {
-        alert('Not enough items to compare');
+        alert(artistScope ? `Not enough ${itemType}s by ${artistScope} to compare yet` : 'Not enough items to compare');
         return;
       }
 
@@ -57,6 +96,21 @@ function PairwiseComparison() {
     try {
       setVoting(true);
       await voteAPI.vote(itemA.id, itemB.id, winnerId, itemType);
+      // Update vote count
+      const oldCount = voteCount;
+      setVoteCount(prev => prev + 1);
+      // Refresh taste insights
+      const insightsResponse = await fetchTasteInsights();
+      const newCount = insightsResponse?.data?.totalAlbums || oldCount + 1;
+      
+      // Check for milestones
+      const milestones = [25, 50, 100];
+      const reachedMilestone = milestones.find(m => newCount >= m && oldCount < m);
+      if (reachedMilestone) {
+        setShowMilestone(reachedMilestone);
+        setTimeout(() => setShowMilestone(null), 5000);
+      }
+      
       // Fetch new pair after voting
       await fetchRandomPair();
     } catch (error) {
@@ -70,7 +124,7 @@ function PairwiseComparison() {
   const getImageUrl = (imageUrl) => {
     if (!imageUrl) return null;
     if (imageUrl.startsWith('http')) return imageUrl;
-    return `http://localhost:3001${imageUrl}`;
+    return `${imageUrl}`;
   };
 
   if (loading) {
@@ -110,16 +164,181 @@ function PairwiseComparison() {
     }}>
       <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
         <h1 style={{
-          fontSize: '3rem',
+          fontSize: 'clamp(2rem, 8vw, 3rem)',
           fontWeight: 'bold',
           marginBottom: '0.5rem',
           color: 'var(--text-primary)'
         }}>
           Choose Your Favorite
         </h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '1.25rem' }}>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '1.25rem', marginBottom: '2rem' }}>
           Compare and rank music albums and tours
         </p>
+        {artistScope && (
+          <p style={{ color: 'var(--text-secondary)', marginTop: '-1rem', marginBottom: '2rem' }}>
+            Ranking {artistScope}'s {itemType === 'album' ? 'albums' : 'tours'} only ·{' '}
+            <Link to={`/compare?type=${itemType}`} style={{ color: 'var(--accent-green)', fontWeight: 600 }}>
+              Compare everything
+            </Link>
+          </p>
+        )}
+        
+        {/* Milestone Celebration */}
+        {showMilestone && (
+          <div style={{
+            position: 'fixed',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            zIndex: 1000,
+            background: 'rgba(0,0,0,0.95)',
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            padding: '3rem',
+            borderRadius: '20px',
+            border: '2px solid rgba(29, 185, 84, 0.5)',
+            boxShadow: '0 20px 60px rgba(29, 185, 84, 0.3)',
+            textAlign: 'center',
+            animation: 'fadeInScale 0.3s ease'
+          }}>
+            <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>🎉</div>
+            <h2 style={{
+              fontSize: '2rem',
+              fontWeight: 700,
+              color: '#ffffff',
+              marginBottom: '0.5rem',
+              background: 'linear-gradient(135deg, #1DB954 0%, #1ed760 100%)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text'
+            }}>
+              Milestone Reached!
+            </h2>
+            <p style={{
+              fontSize: '1.25rem',
+              color: 'rgba(255,255,255,0.8)',
+              marginBottom: '1.5rem'
+            }}>
+              You've ranked {showMilestone} albums!
+            </p>
+            <Link
+              to="/your-albums"
+              style={{
+                display: 'inline-block',
+                padding: '0.875rem 2rem',
+                background: 'linear-gradient(135deg, #1DB954 0%, #1ed760 100%)',
+                borderRadius: '12px',
+                color: '#ffffff',
+                fontSize: '1rem',
+                fontWeight: 600,
+                textDecoration: 'none',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'scale(1.05)';
+                e.currentTarget.style.boxShadow = '0 8px 24px rgba(29, 185, 84, 0.4)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'scale(1)';
+                e.currentTarget.style.boxShadow = 'none';
+              }}
+            >
+              View Your Albums
+            </Link>
+          </div>
+        )}
+
+        {/* Progress Indicator */}
+        {itemType === 'album' && tasteInsights && (
+          <div style={{
+            maxWidth: '600px',
+            margin: '0 auto',
+            padding: '1.5rem',
+            background: 'rgba(255,255,255,0.05)',
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            borderRadius: '16px',
+            border: '1px solid rgba(255,255,255,0.1)',
+            marginBottom: '1rem'
+          }}>
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '0.75rem'
+            }}>
+              <p style={{
+                fontSize: '0.9375rem',
+                color: 'rgba(255,255,255,0.7)',
+                fontWeight: 400
+              }}>
+                Building Your Taste Profile
+              </p>
+              {voteCount > 0 && (
+                <Link
+                  to="/your-albums"
+                  style={{
+                    fontSize: '0.8125rem',
+                    color: 'rgba(255,255,255,0.8)',
+                    textDecoration: 'none',
+                    fontWeight: 500,
+                    padding: '0.375rem 0.75rem',
+                    background: 'rgba(255,255,255,0.1)',
+                    borderRadius: '8px',
+                    transition: 'all 0.2s ease'
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = 'rgba(255,255,255,0.15)';
+                    e.currentTarget.style.color = '#ffffff';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = 'rgba(255,255,255,0.1)';
+                    e.currentTarget.style.color = 'rgba(255,255,255,0.8)';
+                  }}
+                >
+                  View Your Albums →
+                </Link>
+              )}
+            </div>
+            <div style={{
+              background: 'rgba(255,255,255,0.1)',
+              height: '8px',
+              borderRadius: '4px',
+              overflow: 'hidden',
+              marginBottom: '0.75rem'
+            }}>
+              <div style={{
+                background: 'linear-gradient(90deg, #1DB954 0%, #1ed760 100%)',
+                height: '100%',
+                width: `${tasteInsights.profileCompletion}%`,
+                transition: 'width 0.5s ease',
+                borderRadius: '4px'
+              }} />
+            </div>
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <p style={{
+                fontSize: '0.8125rem',
+                color: 'rgba(255,255,255,0.5)',
+                fontWeight: 400
+              }}>
+                {voteCount} albums ranked • {100 - voteCount > 0 ? `${100 - voteCount} to complete` : 'Profile complete!'}
+              </p>
+              {tasteInsights.milestones.next && (
+                <p style={{
+                  fontSize: '0.75rem',
+                  color: 'rgba(255,255,255,0.4)',
+                  fontWeight: 400
+                }}>
+                  Next: {tasteInsights.milestones.next} albums
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
       
       <div style={{ marginBottom: '2rem', textAlign: 'center' }}>
@@ -162,7 +381,7 @@ function PairwiseComparison() {
           className="card"
           style={{
             padding: '2rem',
-            minWidth: '320px',
+            minWidth: 'min(320px, 100%)',
             maxWidth: '400px',
             textAlign: 'center',
             cursor: voting ? 'not-allowed' : 'pointer',
@@ -326,7 +545,7 @@ function PairwiseComparison() {
           className="card"
           style={{
             padding: '2rem',
-            minWidth: '320px',
+            minWidth: 'min(320px, 100%)',
             maxWidth: '400px',
             textAlign: 'center',
             cursor: voting ? 'not-allowed' : 'pointer',

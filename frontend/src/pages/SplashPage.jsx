@@ -73,10 +73,10 @@ function SplashPage() {
       }}>
         {/* Logo */}
         <div style={{ marginBottom: '2rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
             <svg 
-              width="80" 
-              height="80" 
+              width="64" 
+              height="64" 
               viewBox="0 0 24 24" 
               fill="none" 
               xmlns="http://www.w3.org/2000/svg"
@@ -103,20 +103,21 @@ function SplashPage() {
             <h1 
               className="encore-logo"
               style={{
-                fontSize: '5rem',
+                fontSize: 'clamp(2.25rem, 9vw, 5rem)',
                 fontWeight: 'bold',
                 margin: 0,
+                lineHeight: 1.05,
                 textShadow: '0 0 40px rgba(93, 213, 245, 0.3), 0 0 80px rgba(213, 93, 213, 0.2)'
               }}
             >
-              ENCORE
+              SESSIONS STUDIO
             </h1>
           </div>
         </div>
 
         {/* Tagline */}
         <p style={{
-          fontSize: '1.5rem',
+          fontSize: 'clamp(1.0625rem, 3.5vw, 1.5rem)',
           color: 'var(--text-secondary)',
           marginBottom: '3rem',
           fontWeight: 300,

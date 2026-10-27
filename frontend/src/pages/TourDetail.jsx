@@ -1,31 +1,80 @@
-import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { toursAPI, recommendationsAPI } from '../utils/api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { toursAPI, recommendationsAPI, showsAPI } from '../utils/api';
+import { getUser } from '../utils/auth';
 import CommentsSection from '../components/CommentsSection';
 import FavoriteButton from '../components/FavoriteButton';
 import TourAdvancedRating from '../components/TourAdvancedRating';
+import TourTrajectoryChart from '../components/TourTrajectoryChart';
+import ShowList from '../components/ShowList';
 import { generateSlug } from '../utils/slug';
 import { shareItem } from '../utils/share';
+import { getImageUrl, formatScore, formatShortDate, pluralize } from '../utils/format';
+
+const MAX_SYNC_POLLS = 12;
+
+function ShowsEmptyState({ sync, isAdmin }) {
+  const style = { background: 'transparent', padding: '2rem 1rem' };
+  if (sync.syncing) {
+    return (
+      <div className="ec-empty" style={style}>
+        <div className="ec-empty-icon" aria-hidden="true">⏳</div>
+        <div className="ec-empty-title">Importing shows from setlist.fm…</div>
+        <div className="ec-empty-text">This takes a few seconds the first time a tour is opened.</div>
+      </div>
+    );
+  }
+  if (!sync.configured) {
+    return (
+      <div className="ec-empty" style={style}>
+        <div className="ec-empty-icon" aria-hidden="true">🎶</div>
+        <div className="ec-empty-title">Shows aren't available yet</div>
+        <div className="ec-empty-text">
+          {isAdmin
+            ? 'Add SETLISTFM_API_KEY to backend/.env and reopen this page to import every show and setlist.'
+            : 'Show-by-show scores and setlists will appear here once this tour is connected to setlist.fm.'}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ec-empty" style={style}>
+      <div className="ec-empty-icon" aria-hidden="true">🔍</div>
+      <div className="ec-empty-title">No shows found</div>
+      <div className="ec-empty-text">setlist.fm doesn't list any shows for this tour yet.</div>
+    </div>
+  );
+}
 
 function TourDetail() {
   const { slug } = useParams();
+  const navigate = useNavigate();
+  const user = getUser();
   const [tour, setTour] = useState(null);
   const [loading, setLoading] = useState(true);
   const [recommendations, setRecommendations] = useState([]);
-  const [loadingRecommendations, setLoadingRecommendations] = useState(false);
   const [showAdvancedRating, setShowAdvancedRating] = useState(false);
+  const [showsData, setShowsData] = useState(null);
+  const [showsLoading, setShowsLoading] = useState(false);
+  const pollRef = useRef(null);
 
   useEffect(() => {
     fetchTour();
+    return () => clearTimeout(pollRef.current);
   }, [slug]);
 
   useEffect(() => {
     if (tour) {
       fetchRecommendations();
+      fetchShows(tour.id);
     }
   }, [tour]);
 
   const fetchTour = async () => {
+    clearTimeout(pollRef.current);
+    setLoading(true);
+    setTour(null);
+    setShowsData(null);
     try {
       const response = await toursAPI.getBySlug(slug);
       setTour(response.data);
@@ -37,473 +86,231 @@ function TourDetail() {
   };
 
   const fetchRecommendations = async () => {
-    if (!tour) return;
     try {
-      setLoadingRecommendations(true);
-      const response = await recommendationsAPI.getUsersWhoLiked(tour.id, { 
-        itemType: 'tour', 
-        limit: 6 
-      });
+      const response = await recommendationsAPI.getUsersWhoLiked(tour.id, { itemType: 'tour', limit: 6 });
       setRecommendations(response.data.recommendations || []);
     } catch (error) {
       console.error('Error fetching recommendations:', error);
+    }
+  };
+
+  // Loads the tour's shows; while setlist.fm is importing in the background, polls until done.
+  const fetchShows = async (tourId, attempt = 0) => {
+    if (attempt === 0) setShowsLoading(true);
+    try {
+      const response = await showsAPI.getTourShows(tourId);
+      setShowsData(response.data);
+      if (response.data.sync?.syncing && attempt < MAX_SYNC_POLLS) {
+        pollRef.current = setTimeout(() => fetchShows(tourId, attempt + 1), 2500);
+      }
+    } catch (error) {
+      console.error('Error fetching shows:', error);
+      setShowsData({ shows: [], summary: {}, sync: { configured: false, syncing: false } });
     } finally {
-      setLoadingRecommendations(false);
+      if (attempt === 0) setShowsLoading(false);
     }
   };
 
   if (loading) {
     return (
-      <div style={{ 
-        padding: '4rem 2rem', 
-        textAlign: 'center',
-        color: 'var(--text-secondary)',
-        minHeight: 'calc(100vh - 80px)'
-      }}>
-        Loading...
+      <div className="ec-page ec-muted" style={{ textAlign: 'center', padding: '5rem 1.5rem' }}>
+        Loading…
       </div>
     );
   }
 
   if (!tour) {
     return (
-      <div style={{ 
-        padding: '4rem 2rem', 
-        textAlign: 'center',
-        color: 'var(--text-secondary)',
-        minHeight: 'calc(100vh - 80px)'
-      }}>
-        Tour not found
+      <div className="ec-page" style={{ textAlign: 'center', padding: '5rem 1.5rem' }}>
+        <div className="ec-empty-title">Tour not found</div>
+        <Link to="/home" className="ec-back" style={{ marginTop: '1rem' }}>
+          ‹ Back to Home
+        </Link>
       </div>
     );
   }
 
-  const getImageUrl = (imageUrl) => {
-    if (!imageUrl) return null;
-    if (imageUrl.startsWith('http')) {
-      return imageUrl;
-    }
-    return `http://localhost:3001${imageUrl}`;
-  };
-
-  const yearRange = tour.year_start === tour.year_end 
-    ? tour.year_start 
-    : `${tour.year_start} - ${tour.year_end}`;
+  const yearRange = tour.year_start === tour.year_end ? tour.year_start : `${tour.year_start}–${tour.year_end}`;
+  const shows = showsData?.shows || [];
+  const summary = showsData?.summary || {};
+  const sync = showsData?.sync || {};
+  const cover = getImageUrl(tour.cover_image_url);
 
   return (
-    <div style={{ 
-      padding: '3rem 2rem',
-      minHeight: 'calc(100vh - 80px)',
-      background: 'var(--gradient-dark)'
-    }}>
-      <Link 
-        to="/home" 
-        style={{ 
-          marginBottom: '2rem', 
-          display: 'inline-block',
-          textDecoration: 'none',
-          color: 'var(--text-secondary)',
-          transition: 'var(--transition)'
-        }}
-        onMouseEnter={(e) => e.target.style.color = 'var(--text-primary)'}
-        onMouseLeave={(e) => e.target.style.color = 'var(--text-secondary)'}
-      >
-        ← Back to Home
+    <div className="ec-page ec-fade-in">
+      <Link to="/home" className="ec-back">
+        ‹ Home
       </Link>
-      
-      <div style={{ 
-        display: 'flex', 
-        gap: '3rem', 
-        marginBottom: '3rem',
-        flexWrap: 'wrap'
-      }}>
-        {getImageUrl(tour.cover_image_url) ? (
-          <div>
-            <img
-              src={getImageUrl(tour.cover_image_url)}
-              alt={`${tour.name} cover`}
-              style={{
-                width: '400px',
-                height: '400px',
-                objectFit: 'cover',
-                borderRadius: 'var(--radius-xl)',
-                border: '2px solid var(--border-color)',
-                boxShadow: 'var(--shadow-lg)'
-              }}
-            />
-          </div>
+
+      <header className="ec-hero">
+        {cover ? (
+          <img src={cover} alt={`${tour.name} cover`} className="ec-cover" />
         ) : (
-          <div
-            style={{
-              width: '400px',
-              height: '400px',
-              background: 'var(--gradient-purple)',
-              borderRadius: 'var(--radius-xl)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '6rem',
-              boxShadow: 'var(--shadow-lg)'
-            }}
-          >
-            🎤
-          </div>
+          <div className="ec-cover" aria-hidden="true">🎤</div>
         )}
-        <div style={{ flex: 1, minWidth: '300px' }}>
-          <h1 style={{
-            fontSize: '3rem',
-            fontWeight: 'bold',
-            marginBottom: '0.5rem',
-            background: 'var(--gradient-purple)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            backgroundClip: 'text'
-          }}>
-            {tour.name}
-          </h1>
-          <h2 style={{
-            fontSize: '1.5rem',
-            color: 'var(--text-secondary)',
-            marginBottom: '2rem',
-            fontWeight: 500
-          }}>
-            {tour.artist}
-          </h2>
-          <div className="card" style={{ marginBottom: '1.5rem' }}>
-            <div style={{ 
-              display: 'grid', 
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: '1rem',
-              marginBottom: tour.description ? '1rem' : '0'
-            }}>
-              <div>
-                <div style={{ 
-                  color: 'var(--text-tertiary)',
-                  fontSize: '0.875rem',
-                  marginBottom: '0.25rem'
-                }}>
-                  Years
-                </div>
-                <div style={{ 
-                  color: 'var(--text-primary)',
-                  fontSize: '1.25rem',
-                  fontWeight: 'bold'
-                }}>
-                  {yearRange}
-                </div>
-              </div>
-              <div>
-                <div style={{ 
-                  color: 'var(--text-tertiary)',
-                  fontSize: '0.875rem',
-                  marginBottom: '0.25rem'
-                }}>
-                  Region
-                </div>
-                <div style={{ 
-                  color: 'var(--text-primary)',
-                  fontSize: '1.25rem',
-                  fontWeight: 'bold'
-                }}>
-                  {tour.region || 'Global'}
-                </div>
-              </div>
-              <div>
-                <div style={{ 
-                  color: 'var(--text-tertiary)',
-                  fontSize: '0.875rem',
-                  marginBottom: '0.25rem'
-                }}>
-                  Score
-                </div>
-                <div style={{
-                  background: 'var(--gradient-purple)',
-                  padding: '0.5rem 1rem',
-                  borderRadius: 'var(--radius-full)',
-                  fontSize: '1.25rem',
-                  fontWeight: 'bold',
-                  color: 'var(--text-primary)',
-                  display: 'inline-block'
-                }}>
-                  {parseFloat(tour.score).toFixed(0)}
-                </div>
-              </div>
-            </div>
-            {tour.description && (
-              <div style={{
-                marginTop: '1rem',
-                paddingTop: '1rem',
-                borderTop: '1px solid var(--border-color)'
-              }}>
-                <div style={{ 
-                  color: 'var(--text-tertiary)',
-                  fontSize: '0.875rem',
-                  marginBottom: '0.5rem'
-                }}>
-                  Description
-                </div>
-                <div style={{ 
-                  color: 'var(--text-secondary)',
-                  lineHeight: '1.6'
-                }}>
-                  {tour.description}
-                </div>
-              </div>
+        <div className="ec-hero-body">
+          <div className="ec-eyebrow">
+            Tour · {yearRange}
+            {tour.region ? ` · ${tour.region}` : ''}
+          </div>
+          <h1 className="ec-title">{tour.name}</h1>
+          <div className="ec-subtitle">
+            <Link to={`/artists/${encodeURIComponent(tour.artist)}`}>{tour.artist}</Link>
+          </div>
+          <div className="ec-meta">
+            <span>
+              <strong>{parseFloat(tour.score).toFixed(0)}</strong> Elo
+            </span>
+            {shows.length > 0 && (
+              <span>
+                <strong>{shows.length}</strong> {shows.length === 1 ? 'show' : 'shows'}
+              </span>
+            )}
+            {summary.avg_rating !== null && summary.avg_rating !== undefined && (
+              <span>
+                Fan average <strong>{formatScore(summary.avg_rating)}</strong>/10
+              </span>
+            )}
+            {summary.user_rated_count > 0 && (
+              <span>
+                You attended <strong>{summary.user_rated_count}</strong>
+              </span>
             )}
           </div>
+          {tour.description && <p className="ec-description">{tour.description}</p>}
+          <div className="ec-actions">
+            <Link to={`/compare?type=tour&artist=${encodeURIComponent(tour.artist)}`} className="ec-btn ec-btn-primary">
+              Rank tours
+            </Link>
+            <button type="button" className="ec-btn ec-btn-secondary" onClick={() => setShowAdvancedRating(true)}>
+              Rate aspects
+            </button>
+            <FavoriteButton itemId={tour.id} itemType="tour" />
+            <button type="button" className="ec-btn ec-btn-secondary" onClick={() => shareItem(tour, 'tour')}>
+              Share
+            </button>
+          </div>
         </div>
-      </div>
-      <div style={{ 
-        marginBottom: '3rem',
-        display: 'flex', 
-        gap: '1rem', 
-        alignItems: 'center',
-        flexWrap: 'wrap'
-      }}>
-        <Link to="/compare">
-          <button>Compare This Tour</button>
-        </Link>
-        <button
-          onClick={() => setShowAdvancedRating(true)}
-          style={{
-            padding: '0.75rem 1.5rem',
-            background: 'var(--gradient-purple)',
-            border: 'none',
-            borderRadius: 'var(--radius-full)',
-            color: 'var(--text-primary)',
-            cursor: 'pointer',
-            fontWeight: 600,
-            transition: 'var(--transition)'
-          }}
-          onMouseEnter={(e) => {
-            e.target.style.transform = 'scale(1.05)';
-            e.target.style.boxShadow = 'var(--shadow-md)';
-          }}
-          onMouseLeave={(e) => {
-            e.target.style.transform = 'scale(1)';
-            e.target.style.boxShadow = 'none';
-          }}
-        >
-          Advanced Rating
-        </button>
-        <FavoriteButton itemId={tour.id} itemType="tour" />
-        <button
-          onClick={() => shareItem(tour, 'tour')}
-          style={{
-            padding: '0.75rem 1.5rem',
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border-color)',
-            borderRadius: 'var(--radius-full)',
-            color: 'var(--text-primary)',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            transition: 'var(--transition)'
-          }}
-          onMouseEnter={(e) => {
-            e.target.style.background = 'var(--bg-hover)';
-            e.target.style.transform = 'scale(1.05)';
-          }}
-          onMouseLeave={(e) => {
-            e.target.style.background = 'var(--bg-secondary)';
-            e.target.style.transform = 'scale(1)';
-          }}
-        >
-          <span>🔗</span> Share
-        </button>
-      </div>
+      </header>
+
+      <section className="ec-section">
+        <div className="ec-section-header">
+          <div>
+            <h2 className="ec-section-title">Rating trajectory</h2>
+            <div className="ec-section-caption">
+              Average fan score for every show, in tour order.
+              {summary.user_rated_count > 0 ? ' Orange marks the shows you rated.' : ''}
+            </div>
+          </div>
+          {summary.rated_show_count > 0 && (
+            <span className="ec-muted" style={{ fontSize: '0.875rem' }}>
+              {pluralize(summary.rating_count, 'rating')} across {pluralize(summary.rated_show_count, 'show')}
+            </span>
+          )}
+        </div>
+        <div className="ec-panel">
+          {showsLoading && !showsData ? (
+            <div className="ec-muted" style={{ padding: '3rem', textAlign: 'center' }}>
+              Loading shows…
+            </div>
+          ) : shows.length > 0 ? (
+            <>
+              <TourTrajectoryChart shows={shows} onSelect={(show) => navigate(`/shows/${show.id}`)} />
+              <div className="ec-legend">
+                <span>
+                  <span className="ec-legend-dot" style={{ background: '#0a84ff' }} />
+                  Fan average
+                </span>
+                {user && (
+                  <span>
+                    <span className="ec-legend-dot" style={{ background: '#ff9f0a' }} />
+                    Your ratings
+                  </span>
+                )}
+                <span className="ec-faint">Tap a point to open that show</span>
+              </div>
+            </>
+          ) : (
+            <ShowsEmptyState sync={sync} isAdmin={!!user?.is_admin} />
+          )}
+        </div>
+      </section>
+
+      {shows.length > 0 && (
+        <section className="ec-section">
+          <div className="ec-section-header">
+            <div>
+              <h2 className="ec-section-title">Shows</h2>
+              <div className="ec-section-caption">
+                {summary.first_date && summary.last_date
+                  ? `${formatShortDate(summary.first_date)} – ${formatShortDate(summary.last_date)}`
+                  : ''}
+                {shows[0]?.is_sample ? ' · Sample data until setlist.fm is connected' : ' · Setlists via setlist.fm'}
+              </div>
+            </div>
+          </div>
+          <ShowList shows={shows} highlightId={summary.rated_show_count >= 2 ? summary.best_show_id : null} />
+        </section>
+      )}
 
       {showAdvancedRating && (
-        <div style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0, 0, 0, 0.9)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 1000,
-          padding: '1rem'
-        }}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            setShowAdvancedRating(false);
-          }
-        }}
+        <div
+          className="ec-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAdvancedRating(false);
+          }}
         >
-          <div 
-            className="card" 
-            style={{
-              padding: '1.5rem',
-              maxWidth: '90vw',
-              maxHeight: '90vh',
-              overflow: 'auto',
-              position: 'relative',
-              background: 'var(--bg-card)',
-              borderRadius: 'var(--radius-lg)'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '1rem'
-            }}>
-              <h2 style={{
-                fontSize: '1.5rem',
-                fontWeight: 'bold',
-                background: 'var(--gradient-purple)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                backgroundClip: 'text'
-              }}>
-                Advanced Rating: {tour.name}
-              </h2>
-              <button
-                onClick={() => setShowAdvancedRating(false)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-secondary)',
-                  fontSize: '1.5rem',
-                  cursor: 'pointer',
-                  width: '28px',
-                  height: '28px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  borderRadius: '50%',
-                  transition: 'var(--transition)'
-                }}
-                onMouseEnter={(e) => {
-                  e.target.style.background = 'var(--bg-hover)';
-                  e.target.style.color = 'var(--text-primary)';
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.background = 'transparent';
-                  e.target.style.color = 'var(--text-secondary)';
-                }}
-              >
+          <div className="ec-modal" role="dialog" aria-modal="true" aria-label={`Rate aspects of ${tour.name}`}>
+            <div className="ec-modal-header">
+              <div>
+                <h2 className="ec-section-title" style={{ fontSize: '1.25rem' }}>Rate aspects</h2>
+                <div className="ec-section-caption" style={{ marginTop: 0 }}>{tour.name}</div>
+              </div>
+              <button type="button" className="ec-close" onClick={() => setShowAdvancedRating(false)} aria-label="Close">
                 ×
               </button>
             </div>
-            <TourAdvancedRating 
-              tour={tour} 
-              onClose={() => setShowAdvancedRating(false)} 
-            />
+            <TourAdvancedRating tour={tour} onClose={() => setShowAdvancedRating(false)} />
           </div>
         </div>
       )}
 
-      {/* Users who liked this also liked */}
       {recommendations.length > 0 && (
-        <div style={{ marginBottom: '3rem' }}>
-          <h2 style={{
-            fontSize: '1.75rem',
-            marginBottom: '1rem',
-            background: 'var(--gradient-purple)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            backgroundClip: 'text',
-            fontWeight: 'bold'
-          }}>
-            Users who liked this also liked
-          </h2>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-            gap: '1.5rem'
-          }}>
+        <section className="ec-section">
+          <div className="ec-section-header">
+            <div>
+              <h2 className="ec-section-title">Fans also liked</h2>
+              <div className="ec-section-caption">Tours favored by people who liked this one.</div>
+            </div>
+          </div>
+          <div className="ec-rec-grid">
             {recommendations.map((rec) => {
               const recSlug = rec.slug || generateSlug(rec.artist, rec.name);
-              const yearRange = rec.year_start === rec.year_end 
-                ? rec.year_start 
-                : `${rec.year_start} - ${rec.year_end}`;
+              const recYears = rec.year_start === rec.year_end ? rec.year_start : `${rec.year_start}–${rec.year_end}`;
+              const recCover = getImageUrl(rec.cover_image_url);
               return (
-                <Link
-                  key={rec.id}
-                  to={`/tours/${recSlug}`}
-                  style={{ textDecoration: 'none', display: 'block' }}
-                >
-                  <div className="card" style={{ 
-                    padding: '1rem', 
-                    cursor: 'pointer',
-                    transition: 'var(--transition)'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = 'translateY(-4px)';
-                    e.currentTarget.style.boxShadow = 'var(--shadow-lg)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = 'translateY(0)';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                  >
-                    {getImageUrl(rec.cover_image_url) ? (
-                      <img
-                        src={getImageUrl(rec.cover_image_url)}
-                        alt={rec.name}
-                        style={{
-                          width: '100%',
-                          aspectRatio: '16/9',
-                          objectFit: 'cover',
-                          borderRadius: 'var(--radius-md)',
-                          marginBottom: '0.75rem'
-                        }}
-                      />
-                    ) : (
-                      <div
-                        style={{
-                          width: '100%',
-                          aspectRatio: '16/9',
-                          background: 'var(--gradient-purple)',
-                          borderRadius: 'var(--radius-md)',
-                          marginBottom: '0.75rem',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '2.5rem'
-                        }}
-                      >
-                        🎤
-                      </div>
-                    )}
-                    <div style={{ fontWeight: 'bold', color: 'var(--text-primary)', marginBottom: '0.25rem', fontSize: '0.9rem' }}>
-                      {rec.name}
-                    </div>
-                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '0.25rem' }}>
-                      {rec.artist}
-                    </div>
-                    <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginBottom: '0.5rem' }}>
-                      {yearRange}
-                    </div>
-                    <div style={{
-                      background: 'var(--gradient-purple)',
-                      padding: '0.25rem 0.75rem',
-                      borderRadius: 'var(--radius-full)',
-                      fontSize: '0.75rem',
-                      fontWeight: 'bold',
-                      color: 'var(--text-primary)',
-                      display: 'inline-block'
-                    }}>
-                      {parseFloat(rec.score).toFixed(0)}
-                    </div>
+                <Link key={rec.id} to={`/tours/${recSlug}`} className="ec-rec">
+                  {recCover ? (
+                    <img src={recCover} alt={rec.name} className="ec-rec-img" />
+                  ) : (
+                    <div className="ec-rec-img" aria-hidden="true">🎤</div>
+                  )}
+                  <div className="ec-rec-title">{rec.name}</div>
+                  <div className="ec-rec-sub">
+                    {rec.artist} · {recYears}
                   </div>
                 </Link>
               );
             })}
           </div>
-        </div>
+        </section>
       )}
 
-      <CommentsSection itemId={tour.id} itemType="tour" />
+      <section className="ec-section">
+        <CommentsSection itemId={tour.id} itemType="tour" />
+      </section>
     </div>
   );
 }
 
 export default TourDetail;
-

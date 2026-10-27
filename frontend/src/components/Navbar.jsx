@@ -47,7 +47,7 @@ function Navbar() {
   };
 
   return (
-    <nav style={{
+    <nav className="site-nav" style={{
       padding: '1rem 2rem',
       background: 'var(--bg-secondary)',
       borderBottom: '1px solid var(--border-color)',
@@ -60,9 +60,10 @@ function Navbar() {
       backdropFilter: 'blur(10px)',
       boxShadow: 'var(--shadow-sm)'
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '2rem', flex: 1 }}>
+      <div className="nav-left" style={{ display: 'flex', alignItems: 'center', gap: '2rem', flex: 1 }}>
         <Link 
           to="/home" 
+          className="nav-brand"
           style={{ 
             textDecoration: 'none',
             fontSize: '1.5rem',
@@ -101,10 +102,10 @@ function Navbar() {
                 fill="url(#encore-logo-gradient)"
               />
             </svg>
-            ENCORE
+            SESSIONS STUDIO
           </span>
         </Link>
-        <div style={{ display: 'flex', gap: '1.5rem', flexShrink: 0 }}>
+        <div className="nav-links" style={{ display: 'flex', gap: '1.5rem', flexShrink: 0 }}>
           <Link 
             to="/top" 
             style={{ 
@@ -120,6 +121,20 @@ function Navbar() {
             Top
           </Link>
           <Link 
+            to="/tours" 
+            style={{ 
+              textDecoration: 'none',
+              color: 'var(--text-secondary)',
+              fontWeight: 500,
+              transition: 'var(--transition)',
+              padding: '0.5rem 0'
+            }}
+            onMouseEnter={(e) => e.target.style.color = 'var(--text-primary)'}
+            onMouseLeave={(e) => e.target.style.color = 'var(--text-secondary)'}
+          >
+            Tours
+          </Link>
+          <Link 
             to="/compare" 
             style={{ 
               textDecoration: 'none',
@@ -133,11 +148,27 @@ function Navbar() {
           >
             Compare
           </Link>
+          {user && (
+            <Link 
+              to="/your-albums" 
+              style={{ 
+                textDecoration: 'none',
+                color: 'var(--text-secondary)',
+                fontWeight: 500,
+                transition: 'var(--transition)',
+                padding: '0.5rem 0'
+              }}
+              onMouseEnter={(e) => e.target.style.color = 'var(--text-primary)'}
+              onMouseLeave={(e) => e.target.style.color = 'var(--text-secondary)'}
+            >
+              Your Albums
+            </Link>
+          )}
         </div>
       </div>
 
       {/* Search Bar - Center (Absolute Positioned) */}
-      <div style={{ 
+      <div className="nav-search" style={{ 
         position: 'absolute',
         left: '50%',
         transform: 'translateX(-50%)',
@@ -211,7 +242,7 @@ function Navbar() {
           </button>
         </form>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, justifyContent: 'flex-end' }}>
+      <div className="nav-right" style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: 1, justifyContent: 'flex-end' }}>
         {user ? (
           <>
             {user.is_admin && (
@@ -260,7 +291,7 @@ function Navbar() {
               >
                 {user.avatar_url ? (
                   <img
-                    src={user.avatar_url.startsWith('http') ? user.avatar_url : `http://localhost:3001${user.avatar_url}`}
+                    src={user.avatar_url.startsWith('http') ? user.avatar_url : `${user.avatar_url}`}
                     alt={user.username}
                     style={{
                       width: '40px',
